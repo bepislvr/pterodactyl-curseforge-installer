@@ -40,6 +40,9 @@ CurseForge API key**: Wings download and extraction were tested with locally ser
 
 ## Install (dev)
 
+Requires Pterodactyl panel **1.15.3 or newer** (security release) and Wings **1.12.3 or newer** (CVE-2026-54593 let
+subusers upload without `file.create`, the permission this extension relies on).
+
 1. Install Blueprint on your panel and enable developer mode.
 2. Copy this repo into the panel's Blueprint dev folder (`.blueprint/dev`), then run `blueprint -build`.
 3. Open Admin > Extensions > CurseForge Modpack Installer and enter **your own** CurseForge API key (apply for one
