@@ -26,9 +26,10 @@ use Pterodactyl\Models\Server;
  *  - a 429 gives a clear message and is not retried;
  *  - an author's "no third-party distribution" setting is honoured at lookup and at install time.
  *
- * One thing, and only one, may be stored: the per-server install lock. While an install runs, the cache holds
- * exactly one entry, named after the server's UUID, whose value is Laravel's random owner token. It is gone when
- * the install ends. Anything else in the cache, at any time, fails these tests.
+ * Two things, and only these, may be stored: the install locks. While an install runs, the cache holds exactly two
+ * entries: the per-server lock, named after the server's UUID, and one panel-wide install slot, named by its number.
+ * The value of each is Laravel's random owner token. Both are gone when the install ends. Anything else in the cache,
+ * at any time, fails these tests.
  *
  * All HTTP is faked; preventStrayRequests() fails the test on any real request.
  */
@@ -298,17 +299,26 @@ class TermsComplianceTest extends TestCase
             $server
         );
 
-        // The one permitted entry: the install lock. Its name is built from the server's UUID alone, and its
-        // content is an expiry time and a random 16-character owner token. Nothing else may be there.
+        // The two permitted entries: the per-server lock, named from the server's UUID alone, and the first
+        // panel-wide install slot, named by its number. Each holds an expiry time and a random 16-character owner
+        // token. Nothing else may be there.
         $lockKey = 'modpackinstaller:install-lock:' . $server->uuid;
+        $slotKey = 'modpackinstaller:install-slot:0';
         $this->assertSame($lockKey, ModpackInstallerController::installLockKey($server));
+        $this->assertSame($slotKey, ModpackInstallerController::installSlotKey(0));
         $this->assertIsArray($during, 'The installer was never called.');
-        $this->assertCount(1, $during, 'Exactly one cache entry may exist during an install: the lock.');
-        $this->assertSame($this->lockFileFor($lockKey), $during[0][0], 'The only cache entry must be the install lock.');
-        $this->assertMatchesRegularExpression('/^\d{10}s:16:"[A-Za-z0-9]{16}";$/', $during[0][1],
-            'The lock may hold an expiry time and a random owner token, nothing else.');
-        foreach ([...self::CANARIES, self::KEY] as $canary) {
-            $this->assertStringNotContainsString($canary, $during[0][1]);
+        $this->assertCount(2, $during, 'Exactly two cache entries may exist during an install: the two locks.');
+        $this->assertEqualsCanonicalizing(
+            [$this->lockFileFor($lockKey), $this->lockFileFor($slotKey)],
+            array_column($during, 0),
+            'The only cache entries must be the install lock and the install slot.'
+        );
+        foreach ($during as [$path, $content]) {
+            $this->assertMatchesRegularExpression('/^\d{10}s:16:"[A-Za-z0-9]{16}";$/', $content,
+                'A lock may hold an expiry time and a random owner token, nothing else.');
+            foreach ([...self::CANARIES, self::KEY] as $canary) {
+                $this->assertStringNotContainsString($canary, $content);
+            }
         }
 
         $this->assertSame(200, $response->getStatusCode());

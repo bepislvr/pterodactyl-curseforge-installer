@@ -120,6 +120,8 @@ const ModpackInstaller = () => {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<Problem | null>(null);
     const [done, setDone] = useState<string | null>(null);
+    // Problems after a successful install (e.g. the archive could not be removed). Shown with the success message.
+    const [warnings, setWarnings] = useState<string[]>([]);
 
     // Fetch a page of results. `append` is true for "Load more". Older in-flight responses are ignored.
     const runSearch = useCallback(
@@ -212,6 +214,8 @@ const ModpackInstaller = () => {
 
         setBusy(true);
         setError(null);
+        setDone(null);
+        setWarnings([]);
         try {
             const { data } = await http.post(
                 `${base(uuid)}/install`,
@@ -219,6 +223,9 @@ const ModpackInstaller = () => {
                 { timeout: INSTALL_TIMEOUT_MS }
             );
             setDone(`Installed ${data.file}. Check the Files tab, then restart or reinstall the server as your egg requires.`);
+            setWarnings(
+                Array.isArray(data.warnings) ? data.warnings.filter((w: unknown): w is string => typeof w === 'string') : []
+            );
         } catch (e: any) {
             const status = e?.response?.status;
             if (status === 502 || status === 504 || e?.code === 'ECONNABORTED') {
@@ -341,6 +348,12 @@ const ModpackInstaller = () => {
 
             {error && <ProblemMessage problem={error} className={'mb-4'} />}
             {done && <p className={'text-green-400 mb-4'}>{done}</p>}
+            {done &&
+                warnings.map((w) => (
+                    <p key={w} role={'status'} className={'text-yellow-400 mb-4'}>
+                        {w}
+                    </p>
+                ))}
 
             {resolved && (
                 <div>

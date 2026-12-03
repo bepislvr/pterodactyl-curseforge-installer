@@ -57,7 +57,7 @@ class InstallValidationTest extends ControllerTestCase
         $response = $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), new Server());
 
         $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame(['status' => 'installed', 'file' => 'ServerPack-1.0.zip'], $this->body($response));
+        $this->assertSame(['status' => 'installed', 'file' => 'ServerPack-1.0.zip', 'warnings' => []], $this->body($response));
         $this->assertCount(1, $installer->calls);
     }
 
