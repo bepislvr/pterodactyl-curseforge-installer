@@ -334,6 +334,49 @@ above, on a fresh temporary server.
   identical. Pull and decompress handlers are unchanged in 1.13.6 (READ: v1.13.5..v1.13.6 diff); the only change on
   the extension's path is the denylist check on delete (follow-up d).
 
+## Panel 1.15.3 upgrade (2026-12-03, test VM)
+
+Panel upgraded from 1.15.2 to 1.15.3 on the phase 2b test VM (Blueprint beta-2026-08, Wings 1.13.6), after a fresh
+Proxmox snapshot. Steps, in order:
+1. `artisan down`.
+2. Downloaded `v1.15.3/panel.tar.gz` (explicit version URL, not `latest`). `sha256sum -c` against the release asset digest
+   `0d15913f…ded68935` gave OK.
+3. Unpacked it over the panel, then ran `chmod -R 755 storage/* bootstrap/cache`.
+4. `composer install --no-dev --optimize-autoloader`, `view:clear`, `config:clear`, `migrate --seed --force` (the
+   seeder updated the stock eggs).
+5. Backed up `.blueprint/dev` with `cp -a`.
+6. Checked that `blueprint.zip/api/latest` and branch `release/beta-2026-08` (a9ffcc9) both said beta-2026-08, then
+   ran `blueprint -upgrade` (same release).
+7. `blueprint -build` failed; the retry passed (see lesson 2).
+8. `chown`, `queue:restart`, `artisan up`.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Panel / Blueprint version | `1.15.3` / `beta-2026-08` | RAN |
+| `blueprint -upgrade` | "Update finished!", exit 0; `.blueprint/dev` kept (41 files, equal to main) | RAN |
+| First `blueprint -build` | FAILED: "Extension configuration file not found or detected." | RAN |
+| Second `blueprint -build` (owner's go-ahead) | PASSED (only the no-icon warning) | RAN |
+| Extension | 3 client routes; page entry has `permission: 'file.create'`; live `app/*.php` equal to main; saved key still set | RAN |
+| Wings / pteroq | panel reaches Wings `v1.13.6`; `pteroq` active; login page HTTP 200 | RAN |
+| PHPUnit | 260 tests, 777 assertions pass | RAN |
+| Case 1, Tensura Neo Otherworld (1478248), fresh temp server | PASSED: installed in 34.9 s, same 4 root entries, archive removed, 4 CurseForge calls, same CDN chain (`edge` 302 -> `mediafilez` 200, 184,729,659 bytes) | RAN |
+| Cleanup | root emptied; temp server and allocation 25566 deleted; volume gone; before/after panel snapshot identical; Forge Modpack `offline` and unchanged | RAN |
+
+Only case 1 was re-run on 1.15.3. The other cases in "Live CurseForge run" ran on 1.15.2.
+
+Lessons for future panel upgrades:
+1. `blueprint -upgrade` takes the panel out of maintenance mode by itself. Its installer asks "maintenance while
+   installing? (Y/n)" and ends with "Put application into production", so the panel went live (about 15 s here) with
+   the extension removed: `-upgrade` deletes `.blueprint/extensions/*`, so its symlinks point nowhere until a build.
+   Run `blueprint -build` straight after `-upgrade`, or `artisan down` again first, or expect a short live window
+   without the extension.
+2. `blueprint -build` after `-upgrade` can fail on a leftover `.blueprint/tmp`, the same as the known `-export` quirk
+   (see "Exports exclude tests/"). Cause (READ): the release tree ships `blueprint/tmp/.gitkeep`, and `-upgrade` moves
+   it to `.blueprint/tmp`. `-build` then runs `cp -r .blueprint/dev .blueprint/tmp`, which copies into `tmp/dev/`, finds
+   no `tmp/conf.yml`, fails, and deletes `tmp`, so the next build works. Before building, check that `.blueprint/tmp`
+   does not exist. If it does and holds only `.gitkeep`, remove it. Do not create it: an existing `tmp` is what breaks
+   the build.
+
 ## Open items (as of 2026-12-03)
 
 Deferred to a later session:
