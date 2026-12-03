@@ -61,11 +61,12 @@ const base = (uuid: string) => `/api/client/extensions/modpackinstaller/servers/
 
 // The extension returns {"error": "..."}; panel middleware (403, validation, throttling) returns {"errors": [{detail}]}.
 // httpErrorToHuman handles both.
-const errorMessage = (e: any): string => httpErrorToHuman(e) || 'Something went wrong.';
-
 const problemFrom = (e: any): Problem => {
     const url = e?.response?.data?.projectUrl;
-    return { message: errorMessage(e), projectUrl: typeof url === 'string' ? url : null };
+    return {
+        message: httpErrorToHuman(e) || 'Something went wrong.',
+        projectUrl: typeof url === 'string' ? url : null,
+    };
 };
 
 // Only ever link to an https page on curseforge.com (the backend already enforces this).
@@ -235,7 +236,8 @@ const ModpackInstaller = () => {
         }
     };
 
-    const tooShort = searchText.trim().length > 0 && searchText.trim().length < MIN_AUTO_SEARCH_CHARS;
+    const trimmed = searchText.trim();
+    const tooShort = trimmed.length > 0 && trimmed.length < MIN_AUTO_SEARCH_CHARS;
 
     return (
         <ServerContentBlock title={'Modpack Installer'}>
@@ -257,7 +259,7 @@ const ModpackInstaller = () => {
                     />
                     <div className={'ml-2'}>
                         <Button disabled={searching} onClick={searchNow}>
-                            {searching ? 'Searching...' : searchText.trim() === '' ? 'Show popular' : 'Search'}
+                            {searching ? 'Searching...' : trimmed === '' ? 'Show popular' : 'Search'}
                         </Button>
                     </div>
                 </div>
