@@ -15,10 +15,10 @@ Update this file in the same PR that changes an item's status.
 ## Planned PRs (in this order, one at a time; each waits for the owner's "merge PR N")
 
 Done: install robustness, merged as [#9](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/9) on 2026-12-03 (its live `running` check is item 6).
+Done: export hook removal (item 2), merged as [#10](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/10) on 2026-12-03. `.tests/`, `.claude/CLAUDE.md` and `.github/` stay out of exports; the owner confirmed `.claude/CLAUDE.md` loads as a memory file.
 
 | # | Item | Status | Size | PR | Details |
 |---|---|---|---|---|---|
-| 2 | Export hook removal (review group B): `private/export.sh` and the `developerEscalateExportScript` flag removed; `tests/` renamed `.tests/`, `CLAUDE.md` moved to `.claude/CLAUDE.md`; real export shows none of them | in review | S | PR 3 of the plan (branch `export-hook-removal`) | [Open items](../.claude/CLAUDE.md#open-items-audit-of-main-594bf03-and-the-test-vm-2026-12-03-decisions-of-the-same-day), [Exports leave out dev-only files](../.claude/CLAUDE.md#exports-leave-out-dev-only-files-2026-12-03-pr-3-verified-on-the-test-panel) |
 | 3 | Key encryption (review #12): `Crypt` on save, decrypt on read, read old plaintext values, `DecryptException` = "re-enter the key", removal still deletes the row; migration tests; before merge, show the ID check passing on the test panel without printing the key | planned | M | PR 4 of the plan | [Open items](../.claude/CLAUDE.md#open-items-audit-of-main-594bf03-and-the-test-vm-2026-12-03-decisions-of-the-same-day) |
 | 4 | Unrunnable-pack warning (follow-up a): warn, never block, when the root has `manifest.json` and no start script, or the archive is under about 1 MB | planned | S | PR 5 of the plan | [Live CurseForge run](../.claude/CLAUDE.md#live-curseforge-run-2026-12-03-real-api-key) (follow-up a) |
 

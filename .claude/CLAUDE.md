@@ -186,9 +186,9 @@ Current layout (since PR 3): all dev-only files live in top-level dot folders.
   `dirname(__DIR__, 2)`) are unchanged. Run: `composer install -d .tests && .tests/vendor/bin/phpunit -c .tests/phpunit.xml`.
 - `.claude/CLAUDE.md`: this file (was `CLAUDE.md` in the root, which shipped in every package). The Claude Code docs
   (READ 2026-12-03, https://code.claude.com/docs/en/memory) list "`./CLAUDE.md` or `./.claude/CLAUDE.md`" as the project
-  instructions location. They do not say in so many words that `.claude/CLAUDE.md` loads at launch; check with
-  `/context all` ("Memory files") in a new session. A headless `claude -p` test on 2026-12-03 was inconclusive: its control
-  (a root `CLAUDE.md`) was not loaded either. `.claude/settings.local.json` is gitignored.
+  instructions location. **Confirmed by the owner on 2026-12-03:** in a new Claude Code session in the repo, the context
+  command lists `.claude/CLAUDE.md` under memory files, so it loads at launch. (An earlier headless `claude -p` test was
+  inconclusive because its control, a root `CLAUDE.md`, was not loaded either.) `.claude/settings.local.json` is gitignored.
 - `.github/TODO.md`: remaining work.
 - No export hook: `private/export.sh`, `data.directory: "private"` and the `developerEscalateExportScript` flag (which ran
   the hook as root) are gone. `conf.yml` has `flags: ""` and `data.directory: ""`.
@@ -469,7 +469,7 @@ Planned PRs, in this order, one at a time (each waits for the owner's merge):
    `developerEscalateExportScript` flag, and rename `tests/` so a plain `blueprint -export` leaves it out. Prove it with
    a real export: no test folder and no root script in the package. Implemented on branch `export-hook-removal`, with
    `CLAUDE.md` moved to `.claude/CLAUDE.md` so it no longer ships either (see "Exports leave out dev-only files").
-   Pending merge.
+   Merged as PR #10 (2026-12-03), with the owner's go-ahead.
 4. Key encryption (review #12). The key is stored by Blueprint's `dbSet()` as PHP `serialize()`d plaintext in
    `settings` (RAN: the stored value contains the key verbatim). Use Laravel `Crypt` on save and decrypt on read, keep
    reading old plaintext values, and treat a `DecryptException` as "no key, re-enter". "Remove the saved key" must still
