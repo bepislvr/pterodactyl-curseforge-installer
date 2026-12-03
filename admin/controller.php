@@ -5,6 +5,7 @@ namespace Pterodactyl\Http\Controllers\Admin\Extensions\modpackinstaller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\Factory as ViewFactory;
 use Illuminate\View\View;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ApiKeyStore;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\CurseForgeClient;
 use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\Admin\BlueprintAdminLibrary as BlueprintExtensionLibrary;
 use Pterodactyl\Http\Controllers\Controller;
@@ -14,10 +15,13 @@ use Pterodactyl\Http\Requests\Admin\AdminFormRequest;
 // class {identifier}ExtensionController (routes/blueprint.php builds the class name from the identifier).
 class modpackinstallerExtensionController extends Controller
 {
+    private ApiKeyStore $keys;
+
     public function __construct(
         private ViewFactory $view,
         private BlueprintExtensionLibrary $blueprint,
     ) {
+        $this->keys = new ApiKeyStore($blueprint);
     }
 
     public function index(): View
@@ -30,10 +34,14 @@ class modpackinstallerExtensionController extends Controller
      */
     private function page(?array $idCheck = null, bool $keyRemoved = false): View
     {
+        // Reading the status also encrypts a key that an older version stored as plain text.
+        $status = $this->keys->status();
+
         return $this->view->make('admin.extensions.modpackinstaller.index', [
             'root' => '/admin/extensions/modpackinstaller',
             'blueprint' => $this->blueprint,
-            'hasKey' => (string) $this->blueprint->dbGet('modpackinstaller', 'api_key') !== '',
+            'hasKey' => $status !== ApiKeyStore::NONE,
+            'keyUnreadable' => $status === ApiKeyStore::UNREADABLE,
             'gameId' => CurseForgeClient::GAME_ID_MINECRAFT,
             'classId' => CurseForgeClient::CLASS_ID_MODPACKS,
             'idCheck' => $idCheck,
@@ -45,7 +53,7 @@ class modpackinstallerExtensionController extends Controller
     {
         // The API terms require deleting every copy of the key when access ends, so it must be removable here.
         if ($request->boolean('remove_key')) {
-            $this->blueprint->dbForget('modpackinstaller', 'api_key');
+            $this->keys->forget();
 
             return $this->page(null, true);
         }
@@ -56,8 +64,8 @@ class modpackinstallerExtensionController extends Controller
             return redirect()->route('admin.extensions.modpackinstaller.index');
         }
 
-        // Save first; the ID check only informs the admin and never blocks saving.
-        $this->blueprint->dbSet('modpackinstaller', 'api_key', $key);
+        // Save first (encrypted); the ID check only informs the admin and never blocks saving.
+        $this->keys->save($key);
 
         // The result quotes names CurseForge returned. It is rendered in this response and not put in the session,
         // because data obtained through the API must not be saved (API terms 3.1).

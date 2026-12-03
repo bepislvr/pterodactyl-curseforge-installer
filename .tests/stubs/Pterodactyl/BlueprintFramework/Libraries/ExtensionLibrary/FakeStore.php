@@ -13,6 +13,7 @@ trait FakeStore
     public function dbSet(string $table, string $record, mixed $value): void
     {
         FakeDb::$data["$table::$record"] = $value;
+        FakeDb::$writes[] = $value;
     }
 
     public function dbForget(string $table, string $record): bool

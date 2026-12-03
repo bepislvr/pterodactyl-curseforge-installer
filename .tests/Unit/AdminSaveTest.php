@@ -18,6 +18,8 @@ use Pterodactyl\Http\Controllers\Admin\Extensions\modpackinstaller\modpackinstal
  */
 class AdminSaveTest extends TestCase
 {
+    use StoredKey;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -41,7 +43,7 @@ class AdminSaveTest extends TestCase
         @mkdir($views . '/admin/extensions/modpackinstaller', 0777, true);
         copy(dirname(__DIR__, 2) . '/admin/view.blade.php', $views . '/admin/extensions/modpackinstaller/index.blade.php');
         $app['config']->set('view.paths', [$views]);
-        $app['config']->set('app.key', 'base64:' . base64_encode(str_repeat('k', 32)));
+        $app['config']->set('app.key', self::testAppKey());
     }
 
     private function save(string $key)
@@ -55,7 +57,7 @@ class AdminSaveTest extends TestCase
         Http::fake([CheckIdsTest::GAME_URL => Http::response(CheckIdsTest::game()), CheckIdsTest::CATEGORIES_URL => Http::response(CheckIdsTest::classes())]);
 
         $response = $this->save('  good-key  ')->assertOk();
-        $this->assertSame('good-key', FakeDb::$data['modpackinstaller::api_key']);
+        $this->assertSame('good-key', $this->storedKey());
         $html = $response->getContent();
         $this->assertStringContainsString('alert-success', $html);
         $this->assertStringContainsString('CurseForge confirmed the game and class IDs', $html);
@@ -115,7 +117,7 @@ class AdminSaveTest extends TestCase
 
         $html = $this->save('new-key')->assertOk()->getContent();
 
-        $this->assertSame('new-key', FakeDb::$data['modpackinstaller::api_key']);
+        $this->assertSame('new-key', $this->storedKey());
         $this->assertStringContainsString('alert-warning', $html);
         $this->assertStringContainsString('(Minecraft = 432, Modpacks = 4471)', $html);
         // CurseForge text is escaped, not rendered as HTML.
@@ -130,7 +132,7 @@ class AdminSaveTest extends TestCase
 
         $html = $this->save('bad-key')->assertOk()->getContent();
 
-        $this->assertSame('bad-key', FakeDb::$data['modpackinstaller::api_key']);
+        $this->assertSame('bad-key', $this->storedKey());
         $this->assertStringContainsString('alert-warning', $html);
         $this->assertStringContainsString('CurseForge rejected the API key (HTTP 403 on /v1/games/432)', $html);
     }
@@ -143,7 +145,7 @@ class AdminSaveTest extends TestCase
 
         $html = $this->save('some-key')->assertOk()->getContent();
 
-        $this->assertSame('some-key', FakeDb::$data['modpackinstaller::api_key']);
+        $this->assertSame('some-key', $this->storedKey());
         $this->assertStringContainsString('Could not reach the CurseForge API to check the IDs.', $html);
     }
 
@@ -154,8 +156,66 @@ class AdminSaveTest extends TestCase
 
         $html = $this->followingRedirects()->save('   ')->assertOk()->getContent();
 
-        $this->assertSame('old-key', FakeDb::$data['modpackinstaller::api_key']);
+        $this->assertSame('old-key', $this->storedKey());
         Http::assertNothingSent();
         $this->assertStringNotContainsString('alert-', $html);
+    }
+    // ---- encrypted storage and migration of a plaintext key ---------------------------------------------------
+
+    public function test_opening_the_admin_page_encrypts_a_plaintext_key_and_never_shows_it(): void
+    {
+        $this->seedPlaintextKey('legacy-key-123');
+        Http::fake();
+
+        $html = $this->get('/admin/extensions/modpackinstaller')->assertOk()->getContent();
+
+        $this->assertSame('legacy-key-123', $this->storedKey());
+        $this->assertStringContainsString('A key is saved. Leave blank to keep it.', $html);
+        $this->assertStringNotContainsString('legacy-key-123', $html);
+        $this->assertStringNotContainsString('enc:v1:', $html);
+        $this->assertStringNotContainsString('cannot be decrypted', $html);
+        Http::assertNothingSent();
+    }
+
+    public function test_a_migrated_key_passes_the_id_check_on_the_next_save_with_the_same_value(): void
+    {
+        $this->seedPlaintextKey('legacy-key-123');
+        $this->get('/admin/extensions/modpackinstaller')->assertOk();
+        Http::fake([CheckIdsTest::GAME_URL => Http::response(CheckIdsTest::game()), CheckIdsTest::CATEGORIES_URL => Http::response(CheckIdsTest::classes())]);
+
+        $html = $this->save('legacy-key-123')->assertOk()->getContent();
+
+        $this->assertStringContainsString('CurseForge confirmed the game and class IDs', $html);
+        Http::assertSent(fn ($r) => $r->hasHeader('x-api-key', 'legacy-key-123'));
+        $this->assertSame('legacy-key-123', $this->storedKey());
+    }
+
+    public function test_an_unreadable_key_is_reported_and_can_be_replaced(): void
+    {
+        FakeDb::$data = ['modpackinstaller::api_key' => 'enc:v1:not-base64'];
+        Http::fake([CheckIdsTest::GAME_URL => Http::response(CheckIdsTest::game()), CheckIdsTest::CATEGORIES_URL => Http::response(CheckIdsTest::classes())]);
+
+        $this->get('/admin/extensions/modpackinstaller')->assertOk()
+            ->assertSee('The saved API key cannot be decrypted.')->assertSee('remove_key');
+        $this->assertSame('enc:v1:not-base64', FakeDb::$data['modpackinstaller::api_key'], 'Viewing the page changes nothing.');
+
+        $html = $this->save('fresh-key')->assertOk()->getContent();
+
+        $this->assertSame('fresh-key', $this->storedKey());
+        $this->assertStringNotContainsString('cannot be decrypted', $html);
+        $this->assertStringContainsString('CurseForge confirmed the game and class IDs', $html);
+    }
+
+    public function test_an_unreadable_key_can_be_removed(): void
+    {
+        FakeDb::$data = ['modpackinstaller::api_key' => 'enc:v1:not-base64'];
+        Http::fake();
+
+        $this->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class)
+            ->patch('/admin/extensions/modpackinstaller', ['api_key' => '', 'remove_key' => '1'])
+            ->assertOk()->assertSee('API key removed.')->assertDontSee('cannot be decrypted');
+
+        $this->assertSame([], FakeDb::$data);
+        Http::assertNothingSent();
     }
 }

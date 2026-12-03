@@ -17,6 +17,8 @@ use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\FakeDb;
  */
 abstract class ControllerTestCase extends TestCase
 {
+    use StoredKey;
+
     protected const API = 'https://api.curseforge.com';
     protected const KEY = 'test-key';
 
@@ -24,12 +26,14 @@ abstract class ControllerTestCase extends TestCase
     {
         // In memory only; the array store supports locks.
         $app['config']->set('cache.default', 'array');
+        $app['config']->set('app.key', self::testAppKey());
     }
 
     protected function setUp(): void
     {
         parent::setUp();
-        FakeDb::$data = ['modpackinstaller::api_key' => static::KEY];
+        FakeDb::$data = [];
+        $this->seedEncryptedKey(static::KEY);
         Http::preventStrayRequests();
     }
 

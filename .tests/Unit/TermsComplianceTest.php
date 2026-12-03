@@ -35,6 +35,8 @@ use Pterodactyl\Models\Server;
  */
 class TermsComplianceTest extends TestCase
 {
+    use StoredKey;
+
     private const API = 'https://api.curseforge.com';
     private const KEY = 'CANARY-KEY-5b1e';
 
@@ -60,6 +62,7 @@ class TermsComplianceTest extends TestCase
             mkdir($this->storage . $dir, 0777, true);
         }
         $app->useStoragePath($this->storage);
+        $app['config']->set('app.key', self::testAppKey());
         $app['config']->set('cache.default', 'file');
         $app['config']->set('cache.stores.file.path', $this->storage . '/framework/cache/data');
         // Locks have a directory setting of their own; without this they would land outside the inspected storage.
@@ -73,7 +76,8 @@ class TermsComplianceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        FakeDb::$data = ['modpackinstaller::api_key' => self::KEY];
+        FakeDb::$data = [];
+        $this->seedEncryptedKey(self::KEY);
         Http::preventStrayRequests();
 
         Event::listen(KeyWritten::class, function (KeyWritten $e) {
@@ -216,8 +220,8 @@ class TermsComplianceTest extends TestCase
         $this->assertSame([], $this->cacheFiles(), 'The cache must be empty once a request has ended (the install lock included).');
         $this->assertSame([], $this->queries, 'CurseForge data must not be written to the database.');
         $this->assertSame([], $this->logged, 'CurseForge data must not be logged.');
-        $this->assertSame([], FakeDb::$data === ['modpackinstaller::api_key' => self::KEY] ? [] : FakeDb::$data,
-            'Only the API key may be in the extension\'s settings.');
+        $this->assertSame([self::RECORD], array_keys(FakeDb::$data), 'Only the API key may be in the extension\'s settings.');
+        $this->assertSame(self::KEY, $this->storedKey(), 'The settings record must hold the encrypted key and nothing else.');
 
         // Flush what the framework would write at the end of a request, then read every file in storage.
         if ($this->app->bound('session.store') || $this->app->resolved('session')) {

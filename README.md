@@ -36,6 +36,7 @@ pack were re-run. See `.claude/CLAUDE.md` ("Live CurseForge run").
 | `app/CurseForgeClient.php` | CurseForge API wrapper (namespace `Pterodactyl\BlueprintFramework\Extensions\modpackinstaller`, symlinked by Blueprint) |
 | `app/CurseForgeException.php` | CurseForge errors shown to the user as `{"error": ...}` |
 | `app/ModpackInstallerController.php` | `search`, `resolve` and `install` endpoints |
+| `app/ApiKeyStore.php` | Reads and writes the API key, encrypted with the panel's `APP_KEY`; encrypts a key saved as plain text by older versions |
 | `app/IdCheckResult.php` | Result of the game/class ID check run when an admin saves an API key |
 | `app/DistributionDisabledException.php` | Raised when the author has disabled third-party distribution; carries the project page URL |
 | `app/WingsPackInstaller.php` | Has Wings pull the archive into the server root, extract it, then delete the archive |
@@ -161,8 +162,10 @@ What the extension does:
   an install, or an administrator saving a key. Nothing is requested when a page opens, and nothing is retried
   automatically. A rate limit (HTTP 429) is shown to the user with CurseForge's `Retry-After` value.
 - Keeps the API key on the panel's backend. It is sent only to `api.curseforge.com`, never to the browser, never
-  written to logs, and can be removed on the admin page. It is stored unencrypted in the panel's `settings` table,
-  so protect your database and its backups.
+  written to logs, and can be removed on the admin page. It is stored in the panel's `settings` table encrypted with
+  the panel's `APP_KEY` (Laravel's encrypter). Anyone with both the database and the panel's `.env` can still decrypt
+  it, so protect both and their backups. If `APP_KEY` changes, the admin page asks for the key again. A key saved by
+  an older version (plain text) is encrypted the first time it is used or the admin page is opened.
 - Uses one key per installation. No key ships with this extension. A key is personal: the terms say it "may not be
   shared with any third party".
 - Honours authors' distribution settings. If a project has third-party distribution switched off
