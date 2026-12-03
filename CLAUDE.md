@@ -376,6 +376,38 @@ Lessons for future panel upgrades:
    does not exist. If it does and holds only `.gitkeep`, remove it. Do not create it: an existing `tmp` is what breaks
    the build.
 
+## Install robustness (2026-12-03, PR 2 of the audit plan)
+
+What changed:
+- **Server must be stopped.** `WingsPackInstaller::powerState()` asks Wings (`DaemonServerRepository::getDetails()`).
+  Any state but `offline` is refused before any CurseForge request. Odd values count as "unknown" and are refused;
+  an unreachable node is a clear 422.
+- **At most 2 installs on the panel** (`MAX_CONCURRENT_INSTALLS`). Each holds a cache lock slot,
+  `modpackinstaller:install-slot:<n>`, taken after the per-server lock. A third install gets "try again shortly" and
+  makes no Wings or CurseForge call. `TermsComplianceTest` now allows exactly two cache entries during an install
+  (the per-server lock and one slot), each holding only Laravel's expiry and owner token.
+- **Sizes.** `CurseForgeClient::resolveCdn()` returns the final hop's `Content-Length`. `serverPackDownload()` refuses
+  when it differs from the file's `fileLength`, and skips the check when either is missing. After the pull,
+  `WingsPackInstaller` compares the downloaded file's size in the Wings listing with `fileLength`. On a mismatch it
+  deletes the file and does not extract.
+- **No overwriting.** Before pulling, the server root is listed. If an entry with the archive's exact name exists, the
+  install is refused. Reason (READ, Wings 1.13.6 `downloader.go`, `filesystem.go`): Wings truncates an existing file of
+  that name, and a failed download leaves its partial file. With the guard, deleting the file after a failed download
+  (review #8) cannot hit a file the user owned. A cURL errno 28 timeout still deletes nothing, because Wings keeps
+  downloading.
+- **Delete failure (follow-up d)** after extraction: the install still succeeds, and `warnings[]` in the response
+  explains it. The page shows warnings in yellow.
+- **Thumbnails** must pass `isAllowedDownloadUrl()` (https on forgecdn.net or curseforge.com), or are null.
+- Wings calls per install: list, pull, list (when `fileLength` is known), decompress, delete, plus 1 for the power
+  state. CurseForge calls are unchanged.
+
+Tests (RAN): 290 tests, 891 assertions. New: `WingsPackInstallerTest` (15, against a scripted Wings through stubs of
+the panel's `DaemonFileRepository`, `DaemonServerRepository` and `DaemonConnectionException` in `tests/stubs`) and
+`InstallRobustnessTest` (15). Each change was broken on purpose once (7 variants) and the tests caught every one.
+The Wings fields used (`state` from getDetails; `name`, `size`, `directory` from list-directory) were checked
+read-only against Wings 1.13.6 on the test VM. RAN.
+Not run: a real install through the new path on Wings (needs a temp server and the API key).
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
 Evidence: RAN = executed, READ = code or docs read, INFERRED = reasoned. "Review #n" = the 13 fixes from the
@@ -384,16 +416,7 @@ never run until the PRs below.
 
 Planned PRs, in this order, one at a time (each waits for the owner's merge):
 1. Docs (this PR): README accuracy, stale CLAUDE.md notes, the Mojang line, the author, the PHP-FPM note, this section.
-2. Install robustness:
-   - Follow-up d): `WingsPackInstaller::pullAndExtract()` ignores a failed archive delete
-     (`WingsPackInstaller.php:77-81`, READ). Report success with a warning that the archive was left behind.
-   - Review #8: clean up the partial archive after a failed download, and refuse before calling Wings when the CDN
-     `Content-Length` (from the HEAD in `resolveCdnUrl()`) differs from the API's `fileLength`.
-   - Thumbnail host allowlist: `CurseForgeClient.php:324` checks only `https://`. Allow the CDN hosts only.
-   - Review #11: **refuse** the install while the server is running (power state from Wings), with a message to stop
-     it first. This adds no CurseForge call.
-   - A panel-wide cap of **2 concurrent installs**, with a "try again shortly" message. The lock may hold no
-     CurseForge data (TermsComplianceTest).
+2. Install robustness: implemented on branch `install-robustness` (see "Install robustness" below). Pending merge.
 3. Export hook removal (review group B, approved 2026-11-14 and again 2026-12-03): delete `private/export.sh` and the
    `developerEscalateExportScript` flag, and rename `tests/` so a plain `blueprint -export` leaves it out. Prove it with
    a real export: no test folder and no root script in the package.
