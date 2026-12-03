@@ -3,6 +3,7 @@
 Adds a "Modpack Installer" page to each server in Pterodactyl. A user searches for a Minecraft modpack (or pastes a
 CurseForge modpack URL, slug or project ID), picks a version, and the extension has the server's own node (Wings)
 download the modpack's official **server pack** from CurseForge onto that server and extract it.
+It downloads the server pack only from CurseForge's CDN. Some server packs (bootstrap types, such as Craftoria's) download further files from other hosts when the server is first started; the extension does not control that.
 
 This extension is an independent project. It is **not affiliated with, endorsed by or sponsored by CurseForge or
 Overwolf**. "CurseForge" is used only to say which service it talks to. See [Terms and compliance](#terms-and-compliance).
