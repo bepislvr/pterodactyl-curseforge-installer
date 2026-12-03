@@ -13,7 +13,7 @@ Overwolf**. "CurseForge" is used only to say which service it talks to. See [Ter
 **Status: v0.1. Builds and runs on Pterodactyl panel 1.15.3 + Blueprint beta-2026-08 + Wings 1.13.6.** Tested against the
 live CurseForge API on 2026-12-03 on panel 1.15.2: search, installs of 3 real packs, a pack without a server pack, a pack
 with downloads disabled, and the permission check. On panel 1.15.3 the build, the test suite and the install of one real
-pack were re-run. See `CLAUDE.md` ("Live CurseForge run").
+pack were re-run. See `.claude/CLAUDE.md` ("Live CurseForge run").
 
 ## Scope (deliberately small)
 
@@ -42,8 +42,13 @@ pack were re-run. See `CLAUDE.md` ("Live CurseForge run").
 | `app/InstallException.php` | Download or extraction errors from Wings, shown to the user as `{"error": ...}` |
 | `routers/client.php` | Server-scoped routes |
 | `dashboard/` | React page and `Components.yml` registration (this directory is `dashboard.components`) |
-| `tests/` | Dev-only PHPUnit harness (`Http::fake()`, no network). Not installed by Blueprint, and removed from `blueprint -export` packages by `private/export.sh`. |
-| `private/export.sh` | Export hook (`data.directory`): deletes `tests/` from Blueprint's temporary export copy only |
+| `.tests/` | Dev-only PHPUnit harness (`Http::fake()`, no network): `composer install -d .tests && .tests/vendor/bin/phpunit -c .tests/phpunit.xml` |
+| `.claude/CLAUDE.md` | Project instructions for Claude Code, and the record of what was tested and decided |
+| `.github/TODO.md` | Remaining work |
+
+The three dot folders are dev-only. `blueprint -export` skips top-level dot folders, so they are never in a
+`.blueprint` package, and no export hook or root script is needed. The package holds `admin/`, `app/`, `dashboard/`,
+`routers/`, `conf.yml`, `LICENSE`, `README.md` and `SECURITY.md`.
 
 ## Install (dev)
 
@@ -77,8 +82,8 @@ includes CurseForge's `Retry-After` value; the extension never retries on its ow
 ## Verify on a dev panel
 
 `blueprint -build` passes and the admin page, routes, autoloading and server page were checked on a real panel
-(see `CLAUDE.md`, "Run record"). Lookups and installs were run against the live CurseForge API on 2026-12-03 (see
-`CLAUDE.md`, "Live CurseForge run"), but called in the panel process: a real install through the browser, nginx and
+(see `.claude/CLAUDE.md`, "Run record"). Lookups and installs were run against the live CurseForge API on 2026-12-03 (see
+`.claude/CLAUDE.md`, "Live CurseForge run"), but called in the panel process: a real install through the browser, nginx and
 PHP-FPM, and starting a server after an install, have not been tested yet.
 
 Note: don't use Blueprint's `{appcontext}` placeholder in this extension. On beta-2026-08 its sed replacement drops the

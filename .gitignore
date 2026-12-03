@@ -4,3 +4,5 @@ vendor/
 .env
 .DS_Store
 .phpunit.result.cache
+# Claude Code's per-user local settings (project instructions are in .claude/CLAUDE.md and are tracked).
+.claude/settings.local.json

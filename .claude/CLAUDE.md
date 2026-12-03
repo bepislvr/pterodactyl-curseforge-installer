@@ -165,45 +165,56 @@ see "Live CurseForge run").
   names CurseForge returned, and API data must not be stored). A blank save skips it.
 - Assumed response shapes (from the Core API schema, not seen live): Game `{id,name,slug}`, Category `{id,gameId,name,slug,isClass}`.
   The game passes on slug `minecraft` or name `Minecraft`; the class on slug `modpacks` or name `Modpacks`.
-- Tests: `tests/` is a dev-only harness (Orchestra Testbench 10 / Laravel 12 since 2026-12-03, PHPUnit 11; stubs for the Blueprint libraries
-  and panel base classes in `tests/stubs`). Not part of the extension: install/`-build` do not install it, and exports exclude it
-  (see "Exports exclude tests/").
-  `composer install -d tests && tests/vendor/bin/phpunit -c tests/phpunit.xml`. `Http::preventStrayRequests()` is on, so no test
+- Tests: `.tests/` (named `tests/` until PR 3) is a dev-only harness (Orchestra Testbench 10 / Laravel 12 since 2026-12-03, PHPUnit 11;
+  stubs for the Blueprint libraries and panel base classes in `.tests/stubs`). Not part of the extension: install/`-build` do not
+  install it, and exports leave it out (see "Exports leave out dev-only files").
+  `composer install -d .tests && .tests/vendor/bin/phpunit -c .tests/phpunit.xml`. `Http::preventStrayRequests()` is on, so no test
   reaches the network. Covers: correct response, wrong class name, class missing (with and without a Modpacks class elsewhere),
   not-a-class, wrong game, 401/403 on either call, network failure, 503, non-JSON, odd field types, stored vs given key, no key,
   and the admin save (key stored in every case, success/warning rendered, HTML escaped, key not echoed, blank save sends nothing,
   nothing from CurseForge in the session, key removal).
 - To confirm for real: save a real key on the admin page and read the alert. Then update the status above.
 
-## Exports exclude tests/ (2026-11-13, verified on the test panel)
+## Exports leave out dev-only files (2026-12-03, PR 3; verified on the test panel)
 
-`blueprint -export` copies the whole dev folder (`cp -r dev/* tmp/`) and zips it, excluding only `.dist`, `.git`, `.gitkeep`.
-Without help, `tests/` (with its 8,760-line `composer.lock`, and `tests/vendor` if installed) would ship in the `.blueprint` package.
+How Blueprint exports (READ: `scripts/commands/developer/export.sh`, beta-2026-08): it runs `cp -r dev/* tmp/` and then
+`zip -r extension.zip ./* -x ".dist/*" -x ".git/*" -x ".gitkeep"`. Neither glob matches top-level names starting with
+a dot, so top-level dot folders never reach the package. Everything else in the dev folder does.
 
-- `conf.yml` `data.directory: "private"` holds only `private/export.sh`. Blueprint runs it only from `blueprint -export`, after
-  the copy and before the zip, with cwd and `BLUEPRINT_EXPORT_DIRECTORY` = `<panel>/.blueprint/tmp`. It deletes `tests/` there and nothing else.
-- Flag `developerEscalateExportScript` is needed: Blueprint runs as root, so the copy is root-owned and the default
-  (www-data) hook cannot delete it (observed: the export then still contained `tests/`). The flag only affects export.
-- Safety: the hook deletes nothing unless the realpath of the export directory equals `$PTERODACTYL_DIRECTORY/.blueprint/tmp`,
-  equals the cwd, is not `.blueprint/dev`, has no `.git`, holds this extension's `conf.yml`, and `EXTENSION_IDENTIFIER` is
-  `modpackinstaller`. A symlinked `tests` is unlinked, not followed. Checked with a fake panel tree: the dev folder,
-  the git checkout, unset env, wrong identifier, `.git`, `tmp` symlinked to `dev`: all refused, nothing deleted.
-- Blueprint zips even if the hook fails, so a refusal is only a loud message. After exporting, check:
-  `unzip -l modpackinstaller.blueprint | grep tests/` must print nothing.
-- Verified: real export lists only `admin/`, `app/`, `dashboard/`, `routers/`, `private/export.sh`, `conf.yml`, `README.md`,
-  `CLAUDE.md` (no `tests/`, `tests/vendor`, `composer.lock`); `tests/` unchanged (sha256) in the dev folder and in git afterwards.
-  `-build` and `-install` of the exported package never ran the hook; install copies `export.sh` into
-  `.blueprint/extensions/modpackinstaller/private/` but no Blueprint command other than export runs it.
-- Blueprint quirk (not ours): export leaves an empty `.blueprint/tmp`, and the next `-build` then copies the dev folder into
+Current layout (since PR 3): all dev-only files live in top-level dot folders.
+- `.tests/`: the PHPUnit harness (was `tests/`). Same depth as before, so its relative paths (`../app/`, `../admin/`,
+  `dirname(__DIR__, 2)`) are unchanged. Run: `composer install -d .tests && .tests/vendor/bin/phpunit -c .tests/phpunit.xml`.
+- `.claude/CLAUDE.md`: this file (was `CLAUDE.md` in the root, which shipped in every package). The Claude Code docs
+  (READ 2026-12-03, https://code.claude.com/docs/en/memory) list "`./CLAUDE.md` or `./.claude/CLAUDE.md`" as the project
+  instructions location. **Confirmed by the owner on 2026-12-03:** in a new Claude Code session in the repo, the context
+  command lists `.claude/CLAUDE.md` under memory files, so it loads at launch. (An earlier headless `claude -p` test was
+  inconclusive because its control, a root `CLAUDE.md`, was not loaded either.) `.claude/settings.local.json` is gitignored.
+- `.github/TODO.md`: remaining work.
+- No export hook: `private/export.sh`, `data.directory: "private"` and the `developerEscalateExportScript` flag (which ran
+  the hook as root) are gone. `conf.yml` has `flags: ""` and `data.directory: ""`.
+
+Real export of the PR 3 branch (RAN 2026-12-03, `.blueprint/dev` = branch, `.blueprint/tmp` created empty first and
+removed after): 20 entries: `admin/` (`controller.php`, `view.blade.php`), `app/` (7 PHP files), `dashboard/`
+(`Components.yml`, `ModpackInstaller.tsx`), `routers/client.php`, `conf.yml`, `LICENSE`, `README.md`, `SECURITY.md`. No
+entry starting with a dot, and none matching tests, CLAUDE, TODO, private, export.sh, vendor or composer; no `.sh` file.
+After exporting, check: `unzip -Z1 modpackinstaller.blueprint | grep -E '^\.|tests|CLAUDE|TODO|private'` prints nothing.
+
+Leftover on panels that installed an older build: `.blueprint/extensions/modpackinstaller/private/export.sh` stays after
+`-build` (seen on the test panel 2026-12-03). No Blueprint command runs it outside `-export` of the dev folder, and the
+dev folder no longer has it.
+
+Blueprint's `tmp` folder, both ways (not ours):
+- After `-export`, Blueprint leaves an empty `.blueprint/tmp`, and the next `-build` then copies the dev folder into
   `tmp/dev/` and fails with "Extension configuration file not found". That failure removes `tmp`; the build after it works.
-- The reverse also holds (RAN 2026-12-03): `-export` fails when `.blueprint/tmp` is missing ("cp: target 'tmp/': No
-  such file or directory", then FATAL, nothing packaged). So: before `-export`, create it empty as www-data
-  (`sudo -u www-data mkdir .blueprint/tmp`); after `-export`, delete the package if not needed and `rmdir` the empty
-  `tmp` so the next `-build` works.
-- Real export of the PR #9 branch with `.github/TODO.md` in the dev folder (RAN 2026-12-03): 23 entries, top level
-  `admin/`, `app/`, `dashboard/`, `private/`, `routers/`, `CLAUDE.md`, `conf.yml`, `LICENSE`, `README.md`, `SECURITY.md`.
-  No `.github/`, no TODO, no `tests/`. Blueprint copies `dev/*` and zips `./*`, which skip top-level dot folders
-  (READ: `scripts/commands/developer/export.sh`); that is why the TODO file lives in `.github/`.
+- `-export` fails when `.blueprint/tmp` is missing (RAN 2026-12-03: "cp: target 'tmp/': No such file or directory", then
+  FATAL, nothing packaged).
+- So: before `-export`, create it empty as www-data (`sudo -u www-data mkdir .blueprint/tmp`); after `-export`, delete
+  the package if not needed and `rmdir` the empty `tmp` so the next `-build` works.
+
+History: from 2026-11-13 to PR 3, `tests/` was removed from exports by `private/export.sh`, run as root through the
+`developerEscalateExportScript` flag, with path and identifier safety checks (see git history of this file). That
+design still shipped `CLAUDE.md` and the hook itself. A real export of the PR #9 branch (RAN 2026-12-03, 23 entries)
+showed `.github/` left out by the dot-folder rule, which is what PR 3 builds on.
 
 ## Terms compliance (2026-11-14)
 
@@ -381,7 +392,7 @@ Lessons for future panel upgrades:
    Run `blueprint -build` straight after `-upgrade`, or `artisan down` again first, or expect a short live window
    without the extension.
 2. `blueprint -build` after `-upgrade` can fail on a leftover `.blueprint/tmp`, the same as the known `-export` quirk
-   (see "Exports exclude tests/"). Cause (READ): the release tree ships `blueprint/tmp/.gitkeep`, and `-upgrade` moves
+   (see "Exports leave out dev-only files"). Cause (READ): the release tree ships `blueprint/tmp/.gitkeep`, and `-upgrade` moves
    it to `.blueprint/tmp`. `-build` then runs `cp -r .blueprint/dev .blueprint/tmp`, which copies into `tmp/dev/`, finds
    no `tmp/conf.yml`, fails, and deletes `tmp`, so the next build works. Before building, check that `.blueprint/tmp`
    does not exist. If it does and holds only `.gitkeep`, remove it. Do not create it: an existing `tmp` is what breaks
@@ -413,7 +424,7 @@ What changed:
   state. CurseForge calls are unchanged.
 
 Tests (RAN): 290 tests, 891 assertions. New: `WingsPackInstallerTest` (15, against a scripted Wings through stubs of
-the panel's `DaemonFileRepository`, `DaemonServerRepository` and `DaemonConnectionException` in `tests/stubs`) and
+the panel's `DaemonFileRepository`, `DaemonServerRepository` and `DaemonConnectionException` in `tests/stubs`, now `.tests/stubs`) and
 `InstallRobustnessTest` (15). Each change was broken on purpose once (7 variants) and the tests caught every one.
 The Wings fields used (`state` from getDetails; `name`, `size`, `directory` from list-directory) were checked
 read-only against Wings 1.13.6 on the test VM. RAN.
@@ -453,10 +464,12 @@ never run until the PRs below.
 
 Planned PRs, in this order, one at a time (each waits for the owner's merge):
 1. Docs (this PR): README accuracy, stale CLAUDE.md notes, the Mojang line, the author, the PHP-FPM note, this section.
-2. Install robustness: implemented on branch `install-robustness` (see "Install robustness" below). Pending merge.
+2. Install robustness: merged as PR #9 (eb685d3, 2026-12-03; see "Install robustness" above).
 3. Export hook removal (review group B, approved 2026-11-14 and again 2026-12-03): delete `private/export.sh` and the
    `developerEscalateExportScript` flag, and rename `tests/` so a plain `blueprint -export` leaves it out. Prove it with
-   a real export: no test folder and no root script in the package.
+   a real export: no test folder and no root script in the package. Implemented on branch `export-hook-removal`, with
+   `CLAUDE.md` moved to `.claude/CLAUDE.md` so it no longer ships either (see "Exports leave out dev-only files").
+   Merged as PR #10 (2026-12-03), with the owner's go-ahead.
 4. Key encryption (review #12). The key is stored by Blueprint's `dbSet()` as PHP `serialize()`d plaintext in
    `settings` (RAN: the stored value contains the key verbatim). Use Laravel `Crypt` on save and decrypt on read, keep
    reading old plaintext values, and treat a `DecryptException` as "no key, re-enter". "Remove the saved key" must still
@@ -529,7 +542,7 @@ Done 2026-12-03:
 - Errors returned to the UI are `{ "error": "<message>" }` with HTTP 422.
 - **No caching or storing of CurseForge API data.** Nothing from an API response may be written to the cache, the
   database, files, the session, logs, queue payloads or browser storage. No automatic retries, and no API request that
-  is not started by a user action. `tests/Unit/TermsComplianceTest.php` enforces this; keep it passing.
+  is not started by a user action. `.tests/Unit/TermsComplianceTest.php` enforces this; keep it passing.
 - Honour the author's distribution setting at lookup and at install. Never look for another way to get a file that
   CurseForge does not hand out (no scraping, no guessed URLs, no spoofed user agent).
 - Do not try to engineer around a CurseForge term. If a term blocks a feature, stop and ask the user.
