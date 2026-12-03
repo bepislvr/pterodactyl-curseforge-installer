@@ -320,6 +320,19 @@ Known limitations / follow-ups:
 - c) The extension downloads the server pack only from CurseForge's CDN, but bootstrap packs (Craftoria) download
   further files from other hosts (GitHub, mod hosts) when the server is first started. The extension does not
   control that. Stated in the README.
+- d) On Wings 1.13.6 the delete endpoint refuses paths on the egg's file denylist. If an egg denylists the archive's
+  file name, the post-extraction delete fails, `WingsPackInstaller` ignores that, and the extension still reports
+  success with the archive left in the server root. It should report a warning that the archive was left behind.
+  None of the 14 eggs on the test panel has a denylist, so this was not seen; it follows from reading the 1.13.6 code.
+
+Wings v1.13.6 re-test (2026-12-03): Wings upgraded from 1.13.5 to 1.13.6 on the test VM (binary checksum verified
+against the release's published SHA-256; 1.13.5 kept as `/usr/local/bin/wings-1.13.5.bak`). Same setup and cleanup as
+above, on a fresh temporary server.
+- Case 1 (Tensura Neo Otherworld): PASSED, installed in 35.5 s, same 4 top-level entries, archive removed. RAN.
+- Case 3 (Craftoria): PASSED, installed in 0.5 s, same 5 files and sizes, archive removed. RAN.
+- Same redirect chain and `Content-Length` values as on 1.13.5. 9 CurseForge API calls. Before/after panel snapshot
+  identical. Pull and decompress handlers are unchanged in 1.13.6 (READ: v1.13.5..v1.13.6 diff); the only change on
+  the extension's path is the denylist check on delete (follow-up d).
 
 ## Open items (as of 2026-12-03)
 
@@ -331,9 +344,8 @@ Deferred to a later session:
    sees the user's IP). Restrict them to the CDN hosts, for example with `isAllowedDownloadUrl()`.
 4. There is no Mojang/Minecraft non-affiliation line next to the CurseForge one (README, admin view, page footer).
 5. Questions for CurseForge: see "Open items that code cannot settle" under "Terms compliance" (items 1-4, 6-7).
-6. Follow-ups a), b) and c) under "Live CurseForge run".
-7. Re-test on Wings v1.13.6 (2026-12-01, no release notes; it changes file and compression code). Upgrading the
-   test VM needs the owner's go-ahead and a VM snapshot first.
+6. Follow-ups a) to d) under "Live CurseForge run".
+7. Done 2026-12-03: re-test on Wings v1.13.6 passed (see "Wings v1.13.6 re-test"). The README minimum stays Wings 1.12.3.
 
 ## Conventions
 
