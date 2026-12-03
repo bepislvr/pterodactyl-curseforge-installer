@@ -4,12 +4,19 @@ namespace Pterodactyl\BlueprintFramework\Extensions\modpackinstaller;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Pterodactyl\Http\Controllers\Api\Client\ClientApiController;
 use Pterodactyl\Models\Permission;
 use Pterodactyl\Models\Server;
 
 class ModpackInstallerController extends ClientApiController
 {
+    /**
+     * Seconds an install lock lives if the request dies without releasing it. Longer than the longest install
+     * the panel waits for (download 600 s + extraction 900 s).
+     */
+    public const INSTALL_LOCK_SECONDS = 1800;
+
     public function __construct(
         private CurseForgeClient $curseforge,
         private WingsPackInstaller $installer,
@@ -25,18 +32,30 @@ class ModpackInstallerController extends ClientApiController
 
         try {
             $mod = $this->curseforge->resolveModpack($data['query']);
-            $versions = $this->curseforge->serverPackFiles($mod['id']);
+            $files = $this->curseforge->serverPackFiles($mod['id']);
         } catch (CurseForgeException $e) {
             return $this->curseForgeError($e);
         }
 
-        if (empty($versions)) {
-            return new JsonResponse([
-                'error' => 'This modpack has no server pack. Only packs with an official server pack are supported.',
-            ], 422);
+        if ($files['versions'] === []) {
+            return $this->noStore(new JsonResponse([
+                'error' => $files['truncated']
+                    ? sprintf(
+                        'No server pack was found in the first %d files of this modpack. It has more files than this '
+                        . 'extension checks, so an older server pack may exist; it cannot be installed from here.',
+                        $files['filesChecked']
+                    )
+                    : 'This modpack has no server pack. Only packs with an official server pack are supported.',
+            ], 422));
         }
 
-        return $this->noStore(new JsonResponse(['modpack' => $mod, 'versions' => $versions]));
+        return $this->noStore(new JsonResponse([
+            'modpack' => $mod,
+            'versions' => $files['versions'],
+            // True when the pack has more files than one lookup reads: older server packs may be missing.
+            'filesTruncated' => $files['truncated'],
+            'filesChecked' => $files['filesChecked'],
+        ]));
     }
 
     /** Browse/search modpacks (most popular first). Paginated with index/page_size. */
@@ -71,8 +90,32 @@ class ModpackInstallerController extends ClientApiController
             'server_pack_file_id' => 'required|integer|min:1',
         ]);
 
+        // One install per server at a time. The lock holds nothing but the server's UUID (in its name) and
+        // Laravel's random owner token: no CurseForge data. It is taken before any CurseForge request is made.
+        $lock = Cache::lock(self::installLockKey($server), self::INSTALL_LOCK_SECONDS);
+        if (!$lock->get()) {
+            return new JsonResponse([
+                'error' => 'An installation is already running on this server. Wait for it to finish, then check the Files tab.',
+            ], 422);
+        }
+
         try {
-            $download = $this->curseforge->serverPackDownload($data['mod_id'], $data['server_pack_file_id']);
+            return $this->runInstall($server, (int) $data['mod_id'], (int) $data['server_pack_file_id']);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /** Name of the cache lock that marks a running install on a server. Contains the server's UUID and nothing else. */
+    public static function installLockKey(Server $server): string
+    {
+        return 'modpackinstaller:install-lock:' . $server->uuid;
+    }
+
+    private function runInstall(Server $server, int $modId, int $serverPackFileId): JsonResponse
+    {
+        try {
+            $download = $this->curseforge->serverPackDownload($modId, $serverPackFileId);
         } catch (CurseForgeException $e) {
             return $this->curseForgeError($e);
         }

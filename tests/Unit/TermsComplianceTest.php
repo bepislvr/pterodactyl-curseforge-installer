@@ -14,7 +14,6 @@ use Illuminate\Support\Facades\Http;
 use Orchestra\Testbench\TestCase;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\CurseForgeClient;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ModpackInstallerController;
-use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\WingsPackInstaller;
 use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\Client\BlueprintClientLibrary;
 use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\FakeDb;
 use Pterodactyl\Models\Server;
@@ -26,6 +25,10 @@ use Pterodactyl\Models\Server;
  *  - the API key only goes to api.curseforge.com and never into a response;
  *  - a 429 gives a clear message and is not retried;
  *  - an author's "no third-party distribution" setting is honoured at lookup and at install time.
+ *
+ * One thing, and only one, may be stored: the per-server install lock. While an install runs, the cache holds
+ * exactly one entry, named after the server's UUID, whose value is Laravel's random owner token. It is gone when
+ * the install ends. Anything else in the cache, at any time, fails these tests.
  *
  * All HTTP is faked; preventStrayRequests() fails the test on any real request.
  */
@@ -58,6 +61,8 @@ class TermsComplianceTest extends TestCase
         $app->useStoragePath($this->storage);
         $app['config']->set('cache.default', 'file');
         $app['config']->set('cache.stores.file.path', $this->storage . '/framework/cache/data');
+        // Locks have a directory setting of their own; without this they would land outside the inspected storage.
+        $app['config']->set('cache.stores.file.lock_path', $this->storage . '/framework/cache/data');
         $app['config']->set('session.driver', 'file');
         $app['config']->set('session.files', $this->storage . '/framework/sessions');
         $app['config']->set('logging.default', 'single');
@@ -174,10 +179,34 @@ class TermsComplianceTest extends TestCase
         return $response->getData(true);
     }
 
+    /** Every file in the cache directory, as full paths. */
+    private function cacheFiles(): array
+    {
+        $found = [];
+        $dir = $this->storage . '/framework/cache/data';
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)) as $file) {
+            if ($file->isFile()) {
+                $found[] = $file->getPathname();
+            }
+        }
+        sort($found);
+
+        return $found;
+    }
+
+    /** Where the file cache keeps an entry: sha1 of its name, under two levels of directories. */
+    private function cacheFileFor(string $key): string
+    {
+        $hash = sha1($key);
+
+        return $this->storage . '/framework/cache/data/' . substr($hash, 0, 2) . '/' . substr($hash, 2, 2) . '/' . $hash;
+    }
+
     /** Fails if anything was written to cache, database or logs, or if a canary or the key is in any stored file. */
     private function assertNothingPersisted(): void
     {
         $this->assertSame([], $this->cacheWrites, 'CurseForge data must not be cached.');
+        $this->assertSame([], $this->cacheFiles(), 'The cache must be empty once a request has ended (the install lock included).');
         $this->assertSame([], $this->queries, 'CurseForge data must not be written to the database.');
         $this->assertSame([], $this->logged, 'CurseForge data must not be logged.');
         $this->assertSame([], FakeDb::$data === ['modpackinstaller::api_key' => self::KEY] ? [] : FakeDb::$data,
@@ -251,11 +280,30 @@ class TermsComplianceTest extends TestCase
     {
         $this->fakeCurseForge();
         $installer = new RecordingInstaller();
+        $server = new Server();
+        // Look at the cache while the install is running, after every CurseForge response has been received.
+        $during = null;
+        $installer->during = function () use (&$during) {
+            $during = array_map(fn (string $path) => [$path, file_get_contents($path)], $this->cacheFiles());
+        };
 
         $response = $this->controller($installer)->install(
             $this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]),
-            new Server()
+            $server
         );
+
+        // The one permitted entry: the install lock. Its name is built from the server's UUID alone, and its
+        // content is an expiry time and a random 16-character owner token. Nothing else may be there.
+        $lockKey = 'modpackinstaller:install-lock:' . $server->uuid;
+        $this->assertSame($lockKey, ModpackInstallerController::installLockKey($server));
+        $this->assertIsArray($during, 'The installer was never called.');
+        $this->assertCount(1, $during, 'Exactly one cache entry may exist during an install: the lock.');
+        $this->assertSame($this->cacheFileFor($lockKey), $during[0][0], 'The only cache entry must be the install lock.');
+        $this->assertMatchesRegularExpression('/^\d{10}s:16:"[A-Za-z0-9]{16}";$/', $during[0][1],
+            'The lock may hold an expiry time and a random owner token, nothing else.');
+        foreach ([...self::CANARIES, self::KEY] as $canary) {
+            $this->assertStringNotContainsString($canary, $during[0][1]);
+        }
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame([[
@@ -264,6 +312,45 @@ class TermsComplianceTest extends TestCase
             'CANARY-FILE-ab12.zip',
         ]], $installer->calls);
         $this->assertStringNotContainsString(self::KEY, $response->getContent());
+        $this->assertNothingPersisted();
+    }
+
+    public function test_the_detector_notices_any_cache_entry_other_than_the_install_lock(): void
+    {
+        // A store bypassing the cache events (as locks do) still leaves a file, and that fails the check.
+        Cache::getStore()->put('modpackinstaller:anything-else', 'x', 60);
+
+        $this->assertSame([$this->cacheFileFor('modpackinstaller:anything-else')], $this->cacheFiles());
+        try {
+            $this->assertNothingPersisted();
+        } catch (\PHPUnit\Framework\ExpectationFailedException $e) {
+            $this->assertStringContainsString('The cache must be empty', $e->getMessage());
+
+            return;
+        }
+        $this->fail('A stray cache entry was not noticed.');
+    }
+
+    public function test_a_refused_second_install_stores_nothing_and_calls_nothing(): void
+    {
+        $this->fakeCurseForge();
+        $installer = new RecordingInstaller();
+        $server = new Server();
+        $second = null;
+        $installer->during = function () use (&$second, $server) {
+            $second = $this->controller(new RecordingInstaller())->install(
+                $this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]),
+                $server
+            );
+        };
+
+        $first = $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), $server);
+
+        $this->assertSame(200, $first->getStatusCode());
+        $this->assertSame(422, $second->getStatusCode());
+        $this->assertStringContainsString('already running', $this->body($second)['error']);
+        // Two API calls and the CDN checks of the first install; the refused one sent nothing.
+        Http::assertSentCount(4);
         $this->assertNothingPersisted();
     }
 
@@ -437,21 +524,5 @@ class TermsComplianceTest extends TestCase
         $this->assertSame('https://legacy.curseforge.com/x', CurseForgeClient::projectUrl(['slug' => 'my-pack', 'links' => ['websiteUrl' => 'https://legacy.curseforge.com/x']]));
         $this->assertNull(CurseForgeClient::projectUrl(['slug' => '../../evil?x=1']));
         $this->assertNull(CurseForgeClient::projectUrl(null));
-    }
-}
-
-/** Stands in for Wings: records what the controller would have had the node download. */
-class RecordingInstaller extends WingsPackInstaller
-{
-    /** @var array<int,array{0:string,1:string,2:string}> */
-    public array $calls = [];
-
-    public function __construct()
-    {
-    }
-
-    public function pullAndExtract(Server $server, string $url, string $fileName): void
-    {
-        $this->calls[] = [$server->uuid, $url, $fileName];
     }
 }

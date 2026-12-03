@@ -30,6 +30,14 @@ class CurseForgeClient
     public const CLASS_SLUG_MODPACKS = 'modpacks';
     private const MAX_CDN_REDIRECTS = 3;
 
+    /** Files per request when listing a project's files (the API's maximum). */
+    public const FILE_PAGE_SIZE = 50;
+    /**
+     * Most requests one lookup may spend on a project's file list. A fixed cap: a lookup never costs more than
+     * this many file-list calls, however many files the project has.
+     */
+    public const MAX_FILE_PAGES = 5;
+
     public function __construct(private BlueprintExtensionLibrary $blueprint)
     {
     }
@@ -152,13 +160,14 @@ class CurseForgeClient
      */
     public function checkIds(?string $apiKey = null): IdCheckResult
     {
-        $game = $this->checkRequest('/v1/games/' . self::GAME_ID_MINECRAFT, [], $apiKey);
+        $gamePath = '/v1/games/' . self::GAME_ID_MINECRAFT;
+        $game = $this->checkRequest($gamePath, [], $apiKey);
         if ($game instanceof IdCheckResult) {
             return $game;
         }
         $data = $game->json('data');
         if (!is_array($data) || !isset($data['id'])) {
-            return IdCheckResult::unexpected('/v1/games/' . self::GAME_ID_MINECRAFT . ' returned no game data.');
+            return IdCheckResult::unexpected($gamePath . ' returned no game data.');
         }
         $gameName = self::text($data['name'] ?? '');
         $gameSlug = self::text($data['slug'] ?? '');
@@ -191,15 +200,14 @@ class CurseForgeClient
                 $modpacksElsewhere = $c;
             }
         }
+        $elsewhere = $modpacksElsewhere === null ? ''
+            : sprintf(' A class "%s" exists with id %d.', self::text($modpacksElsewhere['name'] ?? ''), (int) $modpacksElsewhere['id']);
 
         if ($match === null) {
             $msg = sprintf('Class %d is not among the %d classes CurseForge lists for game %d.',
                 self::CLASS_ID_MODPACKS, count($classes), self::GAME_ID_MINECRAFT);
-            if ($modpacksElsewhere !== null) {
-                $msg .= sprintf(' A class "%s" exists with id %d.', self::text($modpacksElsewhere['name'] ?? ''), (int) $modpacksElsewhere['id']);
-            }
 
-            return IdCheckResult::mismatch($msg);
+            return IdCheckResult::mismatch($msg . $elsewhere);
         }
 
         $className = self::text($match['name'] ?? '');
@@ -216,11 +224,8 @@ class CurseForgeClient
         }
         if ($problems !== []) {
             $msg = sprintf('Class %d %s.', self::CLASS_ID_MODPACKS, implode(', ', $problems));
-            if ($modpacksElsewhere !== null) {
-                $msg .= sprintf(' A class "%s" exists with id %d.', self::text($modpacksElsewhere['name'] ?? ''), (int) $modpacksElsewhere['id']);
-            }
 
-            return IdCheckResult::mismatch($msg);
+            return IdCheckResult::mismatch($msg . $elsewhere);
         }
 
         return IdCheckResult::ok(sprintf(
@@ -229,9 +234,9 @@ class CurseForgeClient
     }
 
     /** A field from a CurseForge response as a short string, whatever type it arrived as. */
-    private static function text(mixed $value): string
+    private static function text(mixed $value, int $max = 100): string
     {
-        return is_scalar($value) ? mb_substr((string) $value, 0, 100) : '';
+        return is_scalar($value) && !is_bool($value) ? mb_substr((string) $value, 0, $max) : '';
     }
 
     /** One request for checkIds(): the response if it is a 200, otherwise the failure as a result. */
@@ -290,23 +295,34 @@ class CurseForgeClient
             throw new CurseForgeException('Search failed (CurseForge returned ' . $res->status() . ').');
         }
 
+        $hits = $res->json('data');
+        if (!is_array($hits)) {
+            throw new CurseForgeException('CurseForge returned unexpected data for this search.');
+        }
+
         $results = [];
-        foreach ($res->json('data') ?? [] as $mod) {
-            $thumb = $mod['logo']['thumbnailUrl'] ?? null;
+        foreach ($hits as $mod) {
+            // A hit without an ID or a name cannot be shown or looked up: leave it out.
+            $id = is_array($mod) ? self::positiveInt($mod['id'] ?? null) : null;
+            $name = is_array($mod) ? self::text($mod['name'] ?? '', 200) : '';
+            if ($id === null || $name === '') {
+                continue;
+            }
+            $thumb = is_array($mod['logo'] ?? null) ? ($mod['logo']['thumbnailUrl'] ?? null) : null;
             $hasServerPack = false;
-            foreach ($mod['latestFiles'] ?? [] as $file) {
-                if (!empty($file['serverPackFileId'])) {
+            foreach (is_array($mod['latestFiles'] ?? null) ? $mod['latestFiles'] : [] as $file) {
+                if (is_array($file) && self::positiveInt($file['serverPackFileId'] ?? null) !== null) {
                     $hasServerPack = true;
                     break;
                 }
             }
             $results[] = [
-                'id' => (int) $mod['id'],
-                'name' => (string) $mod['name'],
-                'slug' => (string) $mod['slug'],
-                'summary' => (string) ($mod['summary'] ?? ''),
+                'id' => $id,
+                'name' => $name,
+                'slug' => self::text($mod['slug'] ?? '', 200),
+                'summary' => self::text($mod['summary'] ?? '', 1000),
                 'thumbnailUrl' => is_string($thumb) && str_starts_with($thumb, 'https://') ? $thumb : null,
-                'downloadCount' => (int) ($mod['downloadCount'] ?? 0),
+                'downloadCount' => max(0, (int) (is_numeric($mod['downloadCount'] ?? null) ? $mod['downloadCount'] : 0)),
                 'hasServerPack' => $hasServerPack,
                 'authors' => self::authorNames($mod),
                 'projectUrl' => self::projectUrl($mod),
@@ -314,16 +330,16 @@ class CurseForgeClient
             ];
         }
 
-        $page = $res->json('pagination') ?? [];
-        $total = (int) ($page['totalCount'] ?? count($results));
+        $page = $res->json('pagination');
+        $total = is_array($page) && is_numeric($page['totalCount'] ?? null) ? (int) $page['totalCount'] : count($hits);
 
         return [
             'results' => $results,
             'index' => $index,
             'pageSize' => $pageSize,
             'totalCount' => $total,
-            // CurseForge caps index + pageSize at 10,000.
-            'hasMore' => $index + count($results) < $total && $index + 2 * $pageSize <= 10000,
+            // CurseForge caps index + pageSize at 10,000. Counted on what CurseForge sent, not on what was kept.
+            'hasMore' => $index + count($hits) < $total && $index + 2 * $pageSize <= 10000,
         ];
     }
 
@@ -344,9 +360,6 @@ class CurseForgeClient
                 throw new CurseForgeException('Modpack not found (CurseForge returned ' . $res->status() . ').');
             }
             $mod = $res->json('data');
-            if (isset($mod['classId']) && (int) $mod['classId'] !== self::CLASS_ID_MODPACKS) {
-                throw new CurseForgeException('Project ' . $reference . ' is not a Minecraft modpack.');
-            }
         } else {
             $slug = $reference;
             if (preg_match('#curseforge\.com/minecraft/modpacks/([a-z0-9\-_]+)#i', $reference, $m)) {
@@ -357,22 +370,24 @@ class CurseForgeClient
                 'classId' => self::CLASS_ID_MODPACKS,
                 'slug' => strtolower($slug),
             ]);
-            if (!$res->ok() || empty($res->json('data'))) {
+            $hits = $res->ok() ? $res->json('data') : null;
+            if (!is_array($hits) || $hits === []) {
                 throw new CurseForgeException(
                     'No modpack found for "' . $reference . '". It may not exist, or its author may not allow third-party tools.'
                 );
             }
-            $mod = $res->json('data')[0];
+            $mod = reset($hits);
         }
 
+        $mod = self::requireModpack($mod);
         if (self::distributionDisabled($mod)) {
             throw self::distributionDisabledException($mod);
         }
 
         return [
             'id' => (int) $mod['id'],
-            'name' => $mod['name'],
-            'slug' => $mod['slug'],
+            'name' => self::text($mod['name'], 200),
+            'slug' => self::text($mod['slug'] ?? '', 200),
             'authors' => self::authorNames($mod),
             'projectUrl' => self::projectUrl($mod),
         ];
@@ -381,39 +396,80 @@ class CurseForgeClient
     /**
      * Files of a modpack that have a server pack attached, newest first.
      *
-     * @return array<int,array{fileId:int,serverPackFileId:int,displayName:string,gameVersions:array,date:string}>
+     * The file list is read in pages of FILE_PAGE_SIZE, and at most MAX_FILE_PAGES requests are made. This only
+     * runs as part of a lookup the user asked for. A rate limit (429) on any page ends the lookup with the usual
+     * message; nothing is retried. `truncated` is true when the cap was reached before the end of the list.
+     *
+     * @return array{versions:array<int,array{fileId:int,serverPackFileId:int,displayName:string,gameVersions:array<int,string>,date:string}>,truncated:bool,filesChecked:int}
      */
     public function serverPackFiles(int $modId): array
     {
-        $res = $this->get("/v1/mods/{$modId}/files", ['pageSize' => 50]);
-        if (!$res->ok()) {
-            throw new CurseForgeException('Could not list files (CurseForge returned ' . $res->status() . ').');
-        }
-
         $out = [];
-        foreach ($res->json('data') ?? [] as $file) {
-            if (!empty($file['serverPackFileId']) && ($file['isAvailable'] ?? true)) {
-                $out[] = [
-                    'fileId' => (int) $file['id'],
-                    'serverPackFileId' => (int) $file['serverPackFileId'],
-                    'displayName' => $file['displayName'],
-                    'gameVersions' => $file['gameVersions'] ?? [],
-                    'date' => $file['fileDate'] ?? '',
+        $checked = 0;
+        $truncated = false;
+
+        for ($page = 0; $page < self::MAX_FILE_PAGES; $page++) {
+            $index = $page * self::FILE_PAGE_SIZE;
+            $res = $this->get("/v1/mods/{$modId}/files", ['index' => $index, 'pageSize' => self::FILE_PAGE_SIZE]);
+            if (!$res->ok()) {
+                throw new CurseForgeException('Could not list files (CurseForge returned ' . $res->status() . ').');
+            }
+            $files = $res->json('data');
+            if (!is_array($files)) {
+                throw new CurseForgeException('CurseForge returned unexpected data for this modpack\'s file list.');
+            }
+
+            foreach ($files as $file) {
+                $fileId = is_array($file) ? self::positiveInt($file['id'] ?? null) : null;
+                $serverPackFileId = is_array($file) ? self::positiveInt($file['serverPackFileId'] ?? null) : null;
+                if ($fileId === null || $serverPackFileId === null || ($file['isAvailable'] ?? true) === false) {
+                    continue;
+                }
+                $name = self::text($file['displayName'] ?? '', 200);
+                if ($name === '') {
+                    $name = self::text($file['fileName'] ?? '', 200) ?: 'File ' . $fileId;
+                }
+                // Keyed by file ID: a file that shows up on two pages (the list moved between requests) counts once.
+                $out[$fileId] = [
+                    'fileId' => $fileId,
+                    'serverPackFileId' => $serverPackFileId,
+                    'displayName' => $name,
+                    'gameVersions' => array_values(array_filter(
+                        is_array($file['gameVersions'] ?? null) ? $file['gameVersions'] : [],
+                        'is_string'
+                    )),
+                    'date' => is_string($file['fileDate'] ?? null) ? $file['fileDate'] : '',
                 ];
             }
+            $checked += count($files);
+
+            $pagination = $res->json('pagination');
+            $total = is_array($pagination) && is_numeric($pagination['totalCount'] ?? null) ? (int) $pagination['totalCount'] : null;
+            // The end of the list: a short page, or everything CurseForge says exists has been read.
+            // Without pagination info a full page may or may not be the last one, so reading goes on.
+            $more = count($files) >= self::FILE_PAGE_SIZE && ($total === null || $index + count($files) < $total);
+            if (!$more) {
+                break;
+            }
+            if ($page === self::MAX_FILE_PAGES - 1) {
+                $truncated = true;
+            }
         }
+
+        $out = array_values($out);
         usort($out, fn ($a, $b) => strcmp($b['date'], $a['date']));
 
-        return $out;
+        return ['versions' => $out, 'truncated' => $truncated, 'filesChecked' => $checked];
     }
 
     /**
      * Download info for a server pack file.
      *
-     * The author's distribution setting is checked again here, at install time: the project is fetched and an
-     * explicit allowModDistribution=false is refused before the file is even looked up. If CurseForge then
-     * withholds the file's downloadUrl, that is treated as the author's refusal as well. No other way of
-     * obtaining the file is tried.
+     * The IDs come from the browser, so everything is checked again here, in memory, against what CurseForge
+     * returns: the project must be a Minecraft modpack, the file must belong to that project and must be a
+     * server pack. The author's distribution setting is checked as well: an explicit allowModDistribution=false
+     * is refused before the file is even looked up. If CurseForge then withholds the file's downloadUrl, that is
+     * treated as the author's refusal too. No other way of obtaining the file is tried.
      *
      * @return array{url:string,fileName:string}
      */
@@ -423,7 +479,10 @@ class CurseForgeClient
         if (!$modRes->ok()) {
             throw new CurseForgeException('Modpack not found (CurseForge returned ' . $modRes->status() . ').');
         }
-        $mod = $modRes->json('data');
+        $mod = self::requireModpack($modRes->json('data'));
+        if ((int) $mod['id'] !== $modId) {
+            throw new CurseForgeException('CurseForge returned unexpected data for this project.');
+        }
         if (self::distributionDisabled($mod)) {
             throw self::distributionDisabledException($mod);
         }
@@ -433,13 +492,86 @@ class CurseForgeClient
             throw new CurseForgeException('Server pack file not found (CurseForge returned ' . $res->status() . ').');
         }
         $file = $res->json('data');
-        $url = is_array($file) ? ($file['downloadUrl'] ?? null) : null;
+        if (!is_array($file) || self::positiveInt($file['id'] ?? null) !== $serverPackFileId) {
+            throw new CurseForgeException('CurseForge returned unexpected data for this file.');
+        }
+        if (self::positiveInt($file['modId'] ?? null) !== $modId) {
+            throw new CurseForgeException('File ' . $serverPackFileId . ' does not belong to this modpack.');
+        }
+        if (($file['isServerPack'] ?? null) !== true) {
+            throw new CurseForgeException('File ' . $serverPackFileId . ' is not a server pack. Only official server packs can be installed.');
+        }
+        if (($file['isAvailable'] ?? true) === false) {
+            throw new CurseForgeException('This server pack is not available on CurseForge at the moment.');
+        }
 
+        $url = $file['downloadUrl'] ?? null;
         if (!is_string($url) || $url === '') {
             throw self::distributionDisabledException($mod);
         }
 
-        return ['url' => $this->resolveCdnUrl($url), 'fileName' => $file['fileName']];
+        $fileName = is_string($file['fileName'] ?? null) ? basename(str_replace('\\', '/', $file['fileName'])) : '';
+        if ($fileName === '' || $fileName === '.' || $fileName === '..' || preg_match('/[\x00-\x1f\x7f]/', $fileName)) {
+            throw new CurseForgeException('CurseForge returned an unusable file name for this server pack.');
+        }
+
+        return ['url' => $this->resolveCdnUrl(self::encodeDownloadUrl($url)), 'fileName' => $fileName];
+    }
+
+    /**
+     * A project from the API, checked: it must have an ID and a name and be a Minecraft modpack (game 432,
+     * class 4471). A project of another game or class, or one that does not say, is refused.
+     *
+     * @return array<string,mixed>
+     */
+    private static function requireModpack(mixed $mod): array
+    {
+        if (!is_array($mod) || self::positiveInt($mod['id'] ?? null) === null || self::text($mod['name'] ?? '') === '') {
+            throw new CurseForgeException('CurseForge returned unexpected data for this project.');
+        }
+        if (self::positiveInt($mod['gameId'] ?? null) !== self::GAME_ID_MINECRAFT
+            || self::positiveInt($mod['classId'] ?? null) !== self::CLASS_ID_MODPACKS) {
+            throw new CurseForgeException('Project ' . (int) $mod['id'] . ' is not a Minecraft modpack.');
+        }
+
+        return $mod;
+    }
+
+    /** A positive whole number from a response field (int or digit string), or null. */
+    private static function positiveInt(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value > 0 ? $value : null;
+        }
+
+        return is_string($value) && preg_match('/^[1-9]\d{0,17}$/', $value) ? (int) $value : null;
+    }
+
+    /**
+     * Percent-encode the path of a download URL from the API.
+     *
+     * CurseForge puts the file name into downloadUrl as it is, so it can contain spaces, "#", "?", "+" or
+     * brackets. Wings parses the URL with Go's net/url, where a raw "#" or "?" would cut the path short and a
+     * different file would be requested. A file URL has no query string or fragment of its own, so everything
+     * after the host is treated as the path. Already encoded parts are not encoded twice. The scheme and host
+     * are left exactly as they are and are checked by isAllowedDownloadUrl() afterwards.
+     */
+    public static function encodeDownloadUrl(string $url): string
+    {
+        if (!preg_match('#^([a-z][a-z0-9+.\-]*://[^/?\#\\\\]*)(.*)$#is', $url, $m)) {
+            return $url;
+        }
+        // Anything odd between the host and the path (a backslash, a bare "?" or "#") is left alone, so the
+        // allowlist check sees the URL exactly as it arrived and refuses it.
+        if ($m[2] !== '' && $m[2][0] !== '/') {
+            return $url;
+        }
+        $segments = array_map(
+            fn (string $segment) => rawurlencode(rawurldecode($segment)),
+            explode('/', $m[2])
+        );
+
+        return $m[1] . implode('/', $segments);
     }
 
     /** https and a CurseForge host. The only URLs ever handed to Wings. */
@@ -466,7 +598,7 @@ class CurseForgeClient
      */
     public function resolveCdnUrl(string $url): string
     {
-        // Wings parses the URL with Go's net/url; CurseForge file names can contain spaces.
+        // Wings parses the URL with Go's net/url; a raw space would be refused there.
         $url = str_replace(' ', '%20', $url);
 
         for ($hop = 0; $hop <= self::MAX_CDN_REDIRECTS; $hop++) {
