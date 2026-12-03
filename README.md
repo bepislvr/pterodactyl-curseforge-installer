@@ -8,8 +8,9 @@ It downloads the server pack only from CurseForge's CDN. Some server packs (boot
 This extension is an independent project. It is **not affiliated with, endorsed by or sponsored by CurseForge or
 Overwolf**. "CurseForge" is used only to say which service it talks to. See [Terms and compliance](#terms-and-compliance).
 
-**Status: v0.1. Builds and runs on Pterodactyl 1.15.2 + Blueprint beta-2026-08 + Wings 1.13.5. Not yet tested with a real
-CurseForge API key**: Wings download and extraction were tested with locally served sample zips only. See `CLAUDE.md` ("Run record").
+**Status: v0.1. Builds and runs on Pterodactyl panel 1.15.2 + Blueprint beta-2026-08 + Wings 1.13.6.** Tested against the
+live CurseForge API on 2026-12-03: search, installs of 3 real packs, a pack without a server pack, a pack with downloads
+disabled, and the permission check. Panel 1.15.3 is not yet tested. See `CLAUDE.md` ("Live CurseForge run").
 
 ## Scope (deliberately small)
 
