@@ -9,7 +9,7 @@ info:
   # Latest Blueprint release at time of writing (supports Pterodactyl 1.15.x).
   # A mismatch only produces a warning, but keep it in sync with the panel you test on.
   target: "beta-2026-08"
-  author: "you@example.com"
+  author: "bepis"
   # No icon file ships yet. A non-empty value that points to a missing file is a fatal install error.
   icon: ""
   website: "https://github.com/bepislvr/pterodactyl-curseforge-installer"
