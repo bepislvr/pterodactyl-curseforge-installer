@@ -371,8 +371,8 @@ const ModpackInstaller = () => {
 
             <p className={'text-xs text-neutral-500 mt-8'}>
                 Modpack information and files come from CurseForge and belong to their authors. This extension is not
-                affiliated with or endorsed by CurseForge or Overwolf. NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY
-                OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+                affiliated with or endorsed by CurseForge or Overwolf. NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED
+                BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
             </p>
         </ServerContentBlock>
     );
