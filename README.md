@@ -8,6 +8,8 @@ It downloads the server pack only from CurseForge's CDN. Some server packs (boot
 This extension is an independent project. It is **not affiliated with, endorsed by or sponsored by CurseForge or
 Overwolf**. "CurseForge" is used only to say which service it talks to. See [Terms and compliance](#terms-and-compliance).
 
+**NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
+
 **Status: v0.1. Builds and runs on Pterodactyl panel 1.15.3 + Blueprint beta-2026-08 + Wings 1.13.6.** Tested against the
 live CurseForge API on 2026-12-03 on panel 1.15.2: search, installs of 3 real packs, a pack without a server pack, a pack
 with downloads disabled, and the permission check. On panel 1.15.3 the build, the test suite and the install of one real
@@ -22,7 +24,7 @@ pack were re-run. See `CLAUDE.md` ("Live CurseForge run").
 - Search results and the version view show the pack's authors and a link to its CurseForge page.
 - Packs whose author has disabled third-party distribution are not downloaded. The page says so and links to the
   pack's CurseForge page for a manual download.
-- The "server pack" badge in search results only reflects the pack's `latestFiles`; it can be absent for a pack that has older server packs. Selecting a pack always checks the full file list.
+- The "server pack" badge in search results only reflects the pack's `latestFiles`; it can be absent for a pack that has older server packs. Selecting a pack checks the file list, up to 250 files (5 requests of 50). For a pack with more files, older server packs can be missing from the version list; if none is found in the first 250, the error says so.
 - No loader installation or startup command changes. The server pack's own scripts/egg handle that.
 
 ## Layout
@@ -32,10 +34,12 @@ pack were re-run. See `CLAUDE.md` ("Live CurseForge run").
 | `conf.yml` | Blueprint extension manifest |
 | `admin/` | Admin page for the CurseForge API key |
 | `app/CurseForgeClient.php` | CurseForge API wrapper (namespace `Pterodactyl\BlueprintFramework\Extensions\modpackinstaller`, symlinked by Blueprint) |
+| `app/CurseForgeException.php` | CurseForge errors shown to the user as `{"error": ...}` |
 | `app/ModpackInstallerController.php` | `search`, `resolve` and `install` endpoints |
 | `app/IdCheckResult.php` | Result of the game/class ID check run when an admin saves an API key |
 | `app/DistributionDisabledException.php` | Raised when the author has disabled third-party distribution; carries the project page URL |
 | `app/WingsPackInstaller.php` | Has Wings pull the archive into the server root, extract it, then delete the archive |
+| `app/InstallException.php` | Download or extraction errors from Wings, shown to the user as `{"error": ...}` |
 | `routers/client.php` | Server-scoped routes |
 | `dashboard/` | React page and `Components.yml` registration (this directory is `dashboard.components`) |
 | `tests/` | Dev-only PHPUnit harness (`Http::fake()`, no network). Not installed by Blueprint, and removed from `blueprint -export` packages by `private/export.sh`. |
@@ -58,6 +62,7 @@ subusers upload without `file.create`, the permission this extension relies on).
 
 All endpoints are POST, require the `file.create` server permission, and return errors as
 `{"error": "..."}` with HTTP 422 (403 for a missing permission). The CurseForge key never leaves the panel.
+Only one install runs per server at a time; a second one gets a 422 until the first finishes.
 Responses carry `Cache-Control: no-store`. When the author has disabled third-party distribution the error body also
 has `distributionDisabled: true` and `projectUrl`. A CurseForge rate limit (HTTP 429) is reported as an error that
 includes CurseForge's `Retry-After` value; the extension never retries on its own.
@@ -65,13 +70,15 @@ includes CurseForge's `Retry-After` value; the extension never retries on its ow
 | Endpoint | Body | Returns |
 |---|---|---|
 | `/search` | `query` (optional, max 100), `index` (default 0), `page_size` (1-50, default 20) | `results[]` (`id`, `name`, `slug`, `summary`, `thumbnailUrl`, `downloadCount`, `hasServerPack`, `authors`, `projectUrl`, `distributionDisabled`), `index`, `pageSize`, `totalCount`, `hasMore`. Calls CurseForge `/v1/mods/search` with gameId 432, classId 4471, sorted by popularity. |
-| `/resolve` | `query` (ID, URL or slug) | `modpack` (`id`, `name`, `slug`, `authors`, `projectUrl`), `versions[]` that have a server pack. Refused when distribution is disabled. |
+| `/resolve` | `query` (ID, URL or slug) | `modpack` (`id`, `name`, `slug`, `authors`, `projectUrl`), `versions[]` that have a server pack, `filesChecked`, and `filesTruncated` (true when the pack has more files than the 250 checked). Refused when distribution is disabled. |
 | `/install` | `mod_id`, `server_pack_file_id` | `{status, file}` after Wings downloads and extracts the pack. Checks the distribution setting again first. |
 
 ## Verify on a dev panel
 
 `blueprint -build` passes and the admin page, routes, autoloading and server page were checked on a real panel
-(see `CLAUDE.md`, "Run record"). Not yet done: anything that needs a real CurseForge API key.
+(see `CLAUDE.md`, "Run record"). Lookups and installs were run against the live CurseForge API on 2026-12-03 (see
+`CLAUDE.md`, "Live CurseForge run"), but called in the panel process: a real install through the browser, nginx and
+PHP-FPM, and starting a server after an install, have not been tested yet.
 
 Note: don't use Blueprint's `{appcontext}` placeholder in this extension. On beta-2026-08 its sed replacement drops the
 backslashes, so the namespace is written out literally.
@@ -94,9 +101,10 @@ Then check:
 - A large pack finishes within your web server / PHP-FPM timeouts (the install call blocks).
 - A subuser without `file.create` gets 403 and does not see the nav entry.
 
-Never run against the real CurseForge API (no key yet): response shapes on real data, game 432 and class 4471,
-what CurseForge returns for a pack with distribution disabled, the forgecdn host names and redirect chain, and an
-install of a real pack. Wings download and extraction were run with locally served sample archives only.
+Confirmed against the live CurseForge API on 2026-12-03: game 432 and class 4471, response shapes on real data, a pack
+with distribution disabled (`downloadUrl` is null), the forgecdn redirect chain (`edge.forgecdn.net` 302 to
+`mediafilez.forgecdn.net`), and installs of 3 real packs through Wings. Not yet measured: how often the search
+results' "server pack" badge misses a pack that has one.
 
 ## Known limits
 
@@ -114,7 +122,17 @@ install of a real pack. Wings download and extraction were run with locally serv
 - Search, resolve and install count against the panel's per-user client API rate limit (256 requests/minute by default),
   shared with the rest of the panel UI.
 - Extraction can overwrite existing files. The UI warns, but there is no automatic backup yet.
-- The downloaded archive is deleted after a successful extraction and kept if extraction fails.
+- The downloaded archive is deleted after a successful extraction and kept if extraction fails. If Wings refuses the
+  delete (Wings 1.13.6+ applies the egg's file denylist to deletes), the archive stays in the server root and the
+  extension still reports success.
+- Wings checks free disk space before extracting, then writes the files one by one. If extraction fails partway, the
+  files written so far stay in the server root next to the archive; nothing is rolled back.
+- Some files CurseForge marks as server packs are not runnable as they are: some are in client manifest format
+  (`manifest.json` plus `overrides/`), and some are small bootstrappers that download the server on first start. The
+  extension installs them as they are and does not warn yet.
+- Each install keeps one PHP-FPM worker busy for the whole download and extraction (up to 15 minutes). PHP-FPM's
+  default pool (`pm.max_children = 5` on Ubuntu/Debian) is shared with the rest of the panel, so several installs at
+  once can make the panel unresponsive until they finish. Raise `pm.max_children` if your panel serves many users.
 
 ## Terms and compliance
 

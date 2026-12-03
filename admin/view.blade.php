@@ -45,6 +45,7 @@
       @endif
       <p class="text-muted small">
         This extension is not affiliated with or endorsed by CurseForge or Overwolf.
+        NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
       </p>
     </div>
     <div class="box-footer">

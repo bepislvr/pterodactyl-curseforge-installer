@@ -55,15 +55,13 @@ Corrected
   handling for CurseForge calls, skip of `isAvailable: false` files.
 - Admin view no longer echoes the stored API key into the HTML; blank field keeps the current key.
 
-Still unknown (needs a real CurseForge API key)
-- CurseForge game ID 432 and class ID 4471: **confirmed against the live API on 2026-12-03** (see "Live CurseForge run"). They are not
-  stated in the docs (only seen in third-party usage, itzg/docker-minecraft-server issue 3591). See "CurseForge ID check".
-- `downloadUrl` is documented as a plain string; null when the author disables
-  distribution is community knowledge. An empty value is treated as the author's refusal (see "Terms compliance").
-- Which host CurseForge's `downloadUrl` uses, and that the redirect chain ends in a 200 for a real file
-  (only a made-up path was tried: edge.forgecdn.net 302 -> mediafilez.forgecdn.net 403).
-- Response shapes on real data (search, files, pagination), and the full install of a real pack.
-- Test with 2-3 real packs, one without a server pack, one with downloads disabled.
+Unknown at phase 1, since settled by the live run on 2026-12-03 (see "Live CurseForge run")
+- Game ID 432 and class ID 4471: confirmed live. They are not stated in the docs (only seen in third-party usage,
+  itzg/docker-minecraft-server issue 3591). See "CurseForge ID check".
+- `downloadUrl` is null when the author disables distribution: seen live on 2 projects. An empty value is treated as the
+  author's refusal (see "Terms compliance").
+- `downloadUrl` host and redirect chain: `edge.forgecdn.net` 302 -> `mediafilez.forgecdn.net` 200, seen live.
+- Response shapes on real data, installs of 3 real packs, one without a server pack, one with downloads disabled: done.
 
 ## Run record (phase 2, 2026-11-12, executed on a test VM)
 
@@ -147,7 +145,8 @@ returns only `id, name, slug, summary, thumbnailUrl (https only), downloadCount,
 The React page debounces input (400 ms), ignores stale responses, shows loading/empty/error states, and a result click calls
 the existing `/resolve` flow with the project ID. Since 2026-11-14 it requests nothing on page load and searches while
 typing only from 3 characters (see "Terms compliance"). `pagination.totalCount` is in the documented Pagination schema
-(READ in docs.curseforge.com, not seen live). Unknown: `hasServerPack` accuracy on real data.
+(READ in docs.curseforge.com; search and pagination PASSED live on 2026-12-03). Still not measured: how often
+`hasServerPack` is false for a pack that does have a server pack.
 
 ## CurseForge ID check (2026-11-13; tested with Http::fake() only)
 
@@ -377,18 +376,85 @@ Lessons for future panel upgrades:
    does not exist. If it does and holds only `.gitkeep`, remove it. Do not create it: an existing `tmp` is what breaks
    the build.
 
-## Open items (as of 2026-12-03)
+## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
-Deferred to a later session:
-1. `conf.yml` `author` is still the placeholder `you@example.com` (the owner chose to skip it for now).
-2. The API key is stored unencrypted in the `settings` table. Encrypt it with Laravel `Crypt` and treat a
-   `DecryptException` as "no key", with a fallback or re-entry path for keys saved before the change.
-3. Thumbnails are checked for https only, not for host, so the browser loads whatever host the API names (and that host
-   sees the user's IP). Restrict them to the CDN hosts, for example with `isAllowedDownloadUrl()`.
-4. There is no Mojang/Minecraft non-affiliation line next to the CurseForge one (README, admin view, page footer).
-5. Questions for CurseForge: see "Open items that code cannot settle" under "Terms compliance" (items 1-4, 6-7).
-6. Follow-ups a) to d) under "Live CurseForge run".
-7. Done 2026-12-03: re-test on Wings v1.13.6 passed (see "Wings v1.13.6 re-test"). The README minimum stays Wings 1.12.3.
+Evidence: RAN = executed, READ = code or docs read, INFERRED = reasoned. "Review #n" = the 13 fixes from the
+2026-11-14 review (session transcript; groups A/B/C). Only group A (#1-5, #10) shipped, in PR #6. Groups B and C were
+never run until the PRs below.
+
+Planned PRs, in this order, one at a time (each waits for the owner's merge):
+1. Docs (this PR): README accuracy, stale CLAUDE.md notes, the Mojang line, the author, the PHP-FPM note, this section.
+2. Install robustness:
+   - Follow-up d): `WingsPackInstaller::pullAndExtract()` ignores a failed archive delete
+     (`WingsPackInstaller.php:77-81`, READ). Report success with a warning that the archive was left behind.
+   - Review #8: clean up the partial archive after a failed download, and refuse before calling Wings when the CDN
+     `Content-Length` (from the HEAD in `resolveCdnUrl()`) differs from the API's `fileLength`.
+   - Thumbnail host allowlist: `CurseForgeClient.php:324` checks only `https://`. Allow the CDN hosts only.
+   - Review #11: **refuse** the install while the server is running (power state from Wings), with a message to stop
+     it first. This adds no CurseForge call.
+   - A panel-wide cap of **2 concurrent installs**, with a "try again shortly" message. The lock may hold no
+     CurseForge data (TermsComplianceTest).
+3. Export hook removal (review group B, approved 2026-11-14 and again 2026-12-03): delete `private/export.sh` and the
+   `developerEscalateExportScript` flag, and rename `tests/` so a plain `blueprint -export` leaves it out. Prove it with
+   a real export: no test folder and no root script in the package.
+4. Key encryption (review #12). The key is stored by Blueprint's `dbSet()` as PHP `serialize()`d plaintext in
+   `settings` (RAN: the stored value contains the key verbatim). Use Laravel `Crypt` on save and decrypt on read, keep
+   reading old plaintext values, and treat a `DecryptException` as "no key, re-enter". "Remove the saved key" must still
+   delete the row. Add tests for migrating a plaintext key. Before merging, show on the test panel that the saved key
+   still works after migration (the ID check passes; the key is never printed).
+5. Unrunnable-pack warning (follow-up a): warn, never block, when the root has `manifest.json` and no start script, or
+   the archive is under about 1 MB.
+
+Not yet verified (tests, no code; deferred by the owner):
+- A real pack through the browser, nginx and PHP-FPM (the live run called the controller in-process), and a server
+  start after install (EULA, Java image, startup command). Accepting the EULA must stay the user's own action.
+- Half-extracted state after a failed extraction: Wings 1.13.6 checks disk space, then writes entry by entry with no
+  rollback (READ: `server/filesystem/compress.go`, `router/router_server_files.go:490-502`). Documented in the README;
+  not reproduced.
+- PHP-FPM: `pm.max_children = 5` on the test VM (RAN: `/etc/php/8.5/fpm/pool.d/www.conf:127`). Each install holds a
+  worker for up to 900 s. Documented in the README; PR 2 adds the 2-install cap. Not load-tested.
+- Packs over about 1 GB pass nginx's 300 s at the measured ~3.5 MB/s. The real fix is roadmap item 3 (polling Wings).
+
+Owner's own items:
+- Questions for CurseForge (T 3.1 saving, distribution classification, key per installation, quota, competing or
+  "substantial functionality", bootstrap packs): see "Open items that code cannot settle" under "Terms compliance".
+  The owner will send them. No answer recorded yet.
+- Mojang's usage guidelines also say to "make it clear" who is responsible for the product, who the publisher is, and
+  whom to contact, adding that "chat and forum links are not acceptable methods". The README names the repository and
+  SECURITY.md, but no contact method; the owner decides what to add.
+
+Decided 2026-12-03:
+- Author in `conf.yml`: "bepis" (PR 1).
+- Mojang line: "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT." in the
+  README, the admin view and the page footer (PR 1). Source: Minecraft Usage Guidelines, "Prominently include the
+  disclaimer similar to the following: “NOT AN OFFICIAL MINECRAFT [PRODUCT/SERVICE/EVENT/etc.]. NOT APPROVED BY OR
+  ASSOCIATED WITH MOJANG OR MICROSOFT” on your product, listing, description, website/webpage, and all other related
+  materials." Read from the Internet Archive copy of https://www.minecraft.net/en-us/usage-guidelines captured
+  2026-12-03 19:05 UTC, because minecraft.net did not answer from the test VM. The page shows no "last updated" date.
+- Bootstrap packs fetching from other hosts (follow-up c): the README line is enough. PR 5's warning covers the UI.
+- Review #13: done except the docs fixes in PR 1. Optional polish (Space on a result, `aria-live`) is not planned.
+
+Done 2026-12-03:
+- Secret scanning and push protection turned on (RAN: `security_and_analysis`); 0 secret-scanning alerts.
+- Cleanup: merged branches deleted locally and on GitHub; `/usr/local/bin/wings-1.13.5.bak` removed (Wings 1.13.6
+  still active); the leftover `python3 -m http.server` on 192.168.178.133:8000 stopped (port closed); `/tmp` test and
+  build leftovers and old session folders removed; `.blueprint/dev` synced to 594bf03. `/etc/sudoers.d/claude-test`
+  kept on purpose (the owner still uses the VM).
+- Issue #4 (weekly check): the routine's prompt has no stale references. The 2026-11-30 report (main 9e6f537) predates
+  PRs #5-#7, so its findings on LICENSE, the install lock, the `basename` null check, the website, live ID
+  confirmation, branch protection, Dependabot, SECURITY.md and the README minimum versions are resolved.
+- Review #1-5 and #10 (PR #6); #6 and #7 (PR #3, with "no cache" instead of the short cache, and the `/download-url`
+  fallback removed, so its 403 message is obsolete); #9 (activity log) skipped on purpose.
+- No stored API data: the only `Cache::` use is the install lock (`ModpackInstallerController.php:95`); no Log,
+  Storage, session, DB or browser-storage writes in app/admin/routers/dashboard (READ). `TermsComplianceTest` has 17
+  tests and passes.
+- No proxy or VPN (RAN): no proxy variables for the shell or for PHP as www-data, none in the panel `.env`, no
+  tun/wg/VPN interface or service, no NAT redirect, and the default route goes straight to the LAN gateway.
+- Key copies on the VM (RAN, counts only): 1 DB row, 0 in Redis, 0 in 95 panel storage/log/cache files, binlog and
+  general log off, no SQL dumps. Proxmox snapshots taken after the key was saved also hold it (INFERRED). On
+  termination: remove the key on the admin page and delete those snapshots.
+- Repo: public, MIT, main protected (PR required, admins included, no force push or delete), private vulnerability
+  reporting on, Dependabot alerts on (0 open, 22 fixed), 0 advisories, no releases or tags, no workflows.
 
 ## Conventions
 
