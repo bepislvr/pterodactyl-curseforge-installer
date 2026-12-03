@@ -321,7 +321,8 @@ class CurseForgeClient
                 'name' => $name,
                 'slug' => self::text($mod['slug'] ?? '', 200),
                 'summary' => self::text($mod['summary'] ?? '', 1000),
-                'thumbnailUrl' => is_string($thumb) && str_starts_with($thumb, 'https://') ? $thumb : null,
+                // The browser loads this image directly, so only CurseForge's own hosts are passed on.
+                'thumbnailUrl' => is_string($thumb) && self::isAllowedDownloadUrl($thumb) ? $thumb : null,
                 'downloadCount' => max(0, (int) (is_numeric($mod['downloadCount'] ?? null) ? $mod['downloadCount'] : 0)),
                 'hasServerPack' => $hasServerPack,
                 'authors' => self::authorNames($mod),
@@ -471,7 +472,10 @@ class CurseForgeClient
      * is refused before the file is even looked up. If CurseForge then withholds the file's downloadUrl, that is
      * treated as the author's refusal too. No other way of obtaining the file is tried.
      *
-     * @return array{url:string,fileName:string}
+     * fileLength is the size CurseForge lists for the file (null if it lists none). When the CDN also reports a
+     * size and the two differ, the file is refused before anything is downloaded.
+     *
+     * @return array{url:string,fileName:string,fileLength:?int}
      */
     public function serverPackDownload(int $modId, int $serverPackFileId): array
     {
@@ -515,7 +519,18 @@ class CurseForgeClient
             throw new CurseForgeException('CurseForge returned an unusable file name for this server pack.');
         }
 
-        return ['url' => $this->resolveCdnUrl(self::encodeDownloadUrl($url)), 'fileName' => $fileName];
+        $fileLength = self::positiveInt($file['fileLength'] ?? null);
+        $cdn = $this->resolveCdn(self::encodeDownloadUrl($url));
+        if ($fileLength !== null && $cdn['length'] !== null && $cdn['length'] !== $fileLength) {
+            throw new CurseForgeException(sprintf(
+                'The CurseForge download server reports %d bytes for this file, but CurseForge lists %d bytes. ' .
+                'Nothing was downloaded. Please try again later.',
+                $cdn['length'],
+                $fileLength
+            ));
+        }
+
+        return ['url' => $cdn['url'], 'fileName' => $fileName, 'fileLength' => $fileLength];
     }
 
     /**
@@ -598,6 +613,16 @@ class CurseForgeClient
      */
     public function resolveCdnUrl(string $url): string
     {
+        return $this->resolveCdn($url)['url'];
+    }
+
+    /**
+     * resolveCdnUrl(), plus the Content-Length of the final answer (null when the CDN sends none).
+     *
+     * @return array{url:string,length:?int}
+     */
+    public function resolveCdn(string $url): array
+    {
         // Wings parses the URL with Go's net/url; a raw space would be refused there.
         $url = str_replace(' ', '%20', $url);
 
@@ -613,7 +638,7 @@ class CurseForgeClient
             }
 
             if ($res->successful()) {
-                return $url;
+                return ['url' => $url, 'length' => self::positiveInt($res->header('Content-Length'))];
             }
 
             $location = $res->redirect() ? trim((string) $res->header('Location')) : '';

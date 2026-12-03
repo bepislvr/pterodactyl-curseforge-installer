@@ -11,7 +11,8 @@ This scaffold was written from memory without a running panel. Make it actually 
 2. (Done, see "Run record (phase 2)".) `blueprint -build` passes on a real panel.
 3. (Done 2026-12-03, see "Live CurseForge run".) Tested on Wings with a real CurseForge API key: 3 real packs with server
    packs, one without a server pack, one with downloads disabled.
-4. Then work through the roadmap below and "Open items". (Search UI runs on the panel and was tried with real data.)
+4. Then work through `.github/TODO.md` (remaining work, with links to the details here). (Search UI runs on the panel
+   and was tried with real data.)
 
 ## Verification record (phase 1, by reading sources; nothing was run)
 
@@ -140,7 +141,7 @@ Verified by running
 `POST .../servers/{server}/search` with `query` (optional, max 100), `index` (0-9950), `page_size` (1-50, default 20).
 Same `file.create` check and `{"error": ...}`/422 shape as the other endpoints. Backend `CurseForgeClient::searchModpacks()`
 calls `/v1/mods/search` with gameId 432, classId 4471, sortField 2 (Popularity) desc, `searchFilter`, `index`, `pageSize`, and
-returns only `id, name, slug, summary, thumbnailUrl (https only), downloadCount, hasServerPack` plus paging info.
+returns only `id, name, slug, summary, thumbnailUrl (https on CurseForge hosts only, since PR #9), downloadCount, hasServerPack` plus paging info.
 `hasServerPack` is derived from `latestFiles[].serverPackFileId`, which is only a short list, so false is not proof of absence.
 The React page debounces input (400 ms), ignores stale responses, shows loading/empty/error states, and a result click calls
 the existing `/resolve` flow with the project ID. Since 2026-11-14 it requests nothing on page load and searches while
@@ -195,6 +196,14 @@ Without help, `tests/` (with its 8,760-line `composer.lock`, and `tests/vendor` 
   `.blueprint/extensions/modpackinstaller/private/` but no Blueprint command other than export runs it.
 - Blueprint quirk (not ours): export leaves an empty `.blueprint/tmp`, and the next `-build` then copies the dev folder into
   `tmp/dev/` and fails with "Extension configuration file not found". That failure removes `tmp`; the build after it works.
+- The reverse also holds (RAN 2026-12-03): `-export` fails when `.blueprint/tmp` is missing ("cp: target 'tmp/': No
+  such file or directory", then FATAL, nothing packaged). So: before `-export`, create it empty as www-data
+  (`sudo -u www-data mkdir .blueprint/tmp`); after `-export`, delete the package if not needed and `rmdir` the empty
+  `tmp` so the next `-build` works.
+- Real export of the PR #9 branch with `.github/TODO.md` in the dev folder (RAN 2026-12-03): 23 entries, top level
+  `admin/`, `app/`, `dashboard/`, `private/`, `routers/`, `CLAUDE.md`, `conf.yml`, `LICENSE`, `README.md`, `SECURITY.md`.
+  No `.github/`, no TODO, no `tests/`. Blueprint copies `dev/*` and zips `./*`, which skip top-level dot folders
+  (READ: `scripts/commands/developer/export.sh`); that is why the TODO file lives in `.github/`.
 
 ## Terms compliance (2026-11-14)
 
@@ -259,7 +268,8 @@ Open items that code cannot settle:
 4. Does CurseForge see this as competing or as lacking "substantial functionality" (row 11)? (CurseForge)
 5. Extension name beginning with "CurseForge" (user).
 6. Whether a missing `downloadUrl` should stay a hard refusal; removing the `/download-url` attempt is the cautious
-   reading and may refuse packs that the API would have served (user, after real-key testing).
+   reading and may refuse packs that the API would have served (user, after real-key testing). **Decided 2026-12-03:
+   it stays a hard refusal** (see "Decided 2026-12-03" under "Open items").
 7. The text of the submitted application versus this code (user).
 
 ## Panel dependency advisories (2026-12-03, read only)
@@ -322,6 +332,7 @@ Known limitations / follow-ups:
 - d) On Wings 1.13.6 the delete endpoint refuses paths on the egg's file denylist. If an egg denylists the archive's
   file name, the post-extraction delete fails, `WingsPackInstaller` ignores that, and the extension still reports
   success with the archive left in the server root. It should report a warning that the archive was left behind.
+  Fixed in PR #9: the install now returns a warning (see "Install robustness").
   None of the 14 eggs on the test panel has a denylist, so this was not seen; it follows from reading the 1.13.6 code.
 
 Wings v1.13.6 re-test (2026-12-03): Wings upgraded from 1.13.5 to 1.13.6 on the test VM (binary checksum verified
@@ -376,7 +387,65 @@ Lessons for future panel upgrades:
    does not exist. If it does and holds only `.gitkeep`, remove it. Do not create it: an existing `tmp` is what breaks
    the build.
 
+## Install robustness (2026-12-03, PR 2 of the audit plan)
+
+What changed:
+- **Server must be stopped.** `WingsPackInstaller::powerState()` asks Wings (`DaemonServerRepository::getDetails()`).
+  Any state but `offline` is refused before any CurseForge request. Odd values count as "unknown" and are refused;
+  an unreachable node is a clear 422.
+- **At most 2 installs on the panel** (`MAX_CONCURRENT_INSTALLS`). Each holds a cache lock slot,
+  `modpackinstaller:install-slot:<n>`, taken after the per-server lock. A third install gets "try again shortly" and
+  makes no Wings or CurseForge call. `TermsComplianceTest` now allows exactly two cache entries during an install
+  (the per-server lock and one slot), each holding only Laravel's expiry and owner token.
+- **Sizes.** `CurseForgeClient::resolveCdn()` returns the final hop's `Content-Length`. `serverPackDownload()` refuses
+  when it differs from the file's `fileLength`, and skips the check when either is missing. After the pull,
+  `WingsPackInstaller` compares the downloaded file's size in the Wings listing with `fileLength`. On a mismatch it
+  deletes the file and does not extract.
+- **No overwriting.** Before pulling, the server root is listed. If an entry with the archive's exact name exists, the
+  install is refused. Reason (READ, Wings 1.13.6 `downloader.go`, `filesystem.go`): Wings truncates an existing file of
+  that name, and a failed download leaves its partial file. With the guard, deleting the file after a failed download
+  (review #8) cannot hit a file the user owned. A cURL errno 28 timeout still deletes nothing, because Wings keeps
+  downloading.
+- **Delete failure (follow-up d)** after extraction: the install still succeeds, and `warnings[]` in the response
+  explains it. The page shows warnings in yellow.
+- **Thumbnails** must pass `isAllowedDownloadUrl()` (https on forgecdn.net or curseforge.com), or are null.
+- Wings calls per install: list, pull, list (when `fileLength` is known), decompress, delete, plus 1 for the power
+  state. CurseForge calls are unchanged.
+
+Tests (RAN): 290 tests, 891 assertions. New: `WingsPackInstallerTest` (15, against a scripted Wings through stubs of
+the panel's `DaemonFileRepository`, `DaemonServerRepository` and `DaemonConnectionException` in `tests/stubs`) and
+`InstallRobustnessTest` (15). Each change was broken on purpose once (7 variants) and the tests caught every one.
+The Wings fields used (`state` from getDetails; `name`, `size`, `directory` from list-directory) were checked
+read-only against Wings 1.13.6 on the test VM. RAN.
+
+Live test on Wings (2026-12-03, owner's go-ahead; panel 1.15.3, Wings 1.13.6, PR #9 code built on the panel). Same setup
+as "Live CurseForge run": a fresh temp server (Forge egg, `skip_scripts`, port 25566), calls through
+`ModpackInstallerController::install()` in the panel process, root emptied between cases, then the server and its
+allocation deleted with the panel's services.
+
+| Case | Result | Evidence |
+|---|---|---|
+| 1 Normal install, Tensura Neo Otherworld (1478248, file 9651898) | PASSED: 200 `warnings: []` in 35.1 s; root holds the same 4 entries as before (`overrides/`, `profileImage/`, `manifest.json`, `modlist.html`), archive removed; server still `offline` | RAN |
+| 2 Server not stopped | PASSED for `starting`: 422 "The server is starting. Stop it first (Console tab)..." with 0 CurseForge calls and 0 CDN requests. `running` was not reached live (see below) | RAN |
+| 3 File with the archive's name already in the root | PASSED: 422 "A file or folder named TNO-SERVER-1.1.3c.zip already exists..."; the 73-byte file has the same SHA-256 before and after, and is the only root entry | RAN |
+| Cleanup | volume and container gone; before/after panel snapshot identical (nodes, Forge egg, users, servers, allocations, subusers; Forge Modpack `offline`, startup unchanged) | RAN |
+
+- Case 2 setup: Minecraft was never started and no EULA was accepted. The temp server's startup command was replaced
+  by a shell line that prints the egg's "done" text and sleeps, synced to Wings, then started; it was killed after
+  the check. Wings reported `starting` and never `running`: the console log showed only the image's `java -version`
+  output, not the startup line, so the done text was never seen. Cause not investigated. The code treats every state
+  but `offline` the same (`$state !== 'offline'`); `running` and `stopping` are covered by `InstallRobustnessTest` only.
+  Wings wrote `server.properties` (53 B, the egg's config parser) on start; no `eula.txt` appeared.
+- CurseForge API calls (RAN, counted per response by an HTTP client event listener): case 1: 2, case 2: 0, case 3: 2,
+  total 4. CDN HEAD requests: 4 (2 each in cases 1 and 3, same chain `edge` 302 -> `mediafilez` 200, 184,729,659 bytes).
+- Case 3 makes its 2 API calls and 2 CDN HEADs before refusing: the file name comes from the file lookup, and the root
+  is listed only in `pullAndExtract()`.
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
+
+**Remaining work for Claude/code is tracked in `.github/TODO.md`** (status, size, planned PR, link back here). This
+section keeps the details, decisions and history; update both when an item changes. Owner-only items are not kept in
+a file: they are listed in an "Owner to-do" block at the end of every task report.
 
 Evidence: RAN = executed, READ = code or docs read, INFERRED = reasoned. "Review #n" = the 13 fixes from the
 2026-11-14 review (session transcript; groups A/B/C). Only group A (#1-5, #10) shipped, in PR #6. Groups B and C were
@@ -384,16 +453,7 @@ never run until the PRs below.
 
 Planned PRs, in this order, one at a time (each waits for the owner's merge):
 1. Docs (this PR): README accuracy, stale CLAUDE.md notes, the Mojang line, the author, the PHP-FPM note, this section.
-2. Install robustness:
-   - Follow-up d): `WingsPackInstaller::pullAndExtract()` ignores a failed archive delete
-     (`WingsPackInstaller.php:77-81`, READ). Report success with a warning that the archive was left behind.
-   - Review #8: clean up the partial archive after a failed download, and refuse before calling Wings when the CDN
-     `Content-Length` (from the HEAD in `resolveCdnUrl()`) differs from the API's `fileLength`.
-   - Thumbnail host allowlist: `CurseForgeClient.php:324` checks only `https://`. Allow the CDN hosts only.
-   - Review #11: **refuse** the install while the server is running (power state from Wings), with a message to stop
-     it first. This adds no CurseForge call.
-   - A panel-wide cap of **2 concurrent installs**, with a "try again shortly" message. The lock may hold no
-     CurseForge data (TermsComplianceTest).
+2. Install robustness: implemented on branch `install-robustness` (see "Install robustness" below). Pending merge.
 3. Export hook removal (review group B, approved 2026-11-14 and again 2026-12-03): delete `private/export.sh` and the
    `developerEscalateExportScript` flag, and rename `tests/` so a plain `blueprint -export` leaves it out. Prove it with
    a real export: no test folder and no root script in the package.
@@ -432,6 +492,11 @@ Decided 2026-12-03:
   materials." Read from the Internet Archive copy of https://www.minecraft.net/en-us/usage-guidelines captured
   2026-12-03 19:05 UTC, because minecraft.net did not answer from the test VM. The page shows no "last updated" date.
 - Bootstrap packs fetching from other hosts (follow-up c): the README line is enough. PR 5's warning covers the UI.
+- Missing `downloadUrl` stays a hard refusal (terms open item 6). Live evidence (RAN, "Live CurseForge run"): the 2
+  projects seen with `allowModDistribution=false` that have a server pack both returned `downloadUrl: null`, so an
+  empty URL matches the author's refusal on real data. No `/download-url` attempt and no other way to get the file.
+- PR #9 may merge with case 2 of its live test reaching only `starting`; a live `running` check is a later item
+  (`.github/TODO.md` item 6).
 - Review #13: done except the docs fixes in PR 1. Optional polish (Space on a result, `aria-live`) is not planned.
 
 Done 2026-12-03:

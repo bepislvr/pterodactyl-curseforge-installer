@@ -2,6 +2,7 @@
 
 namespace Pterodactyl\BlueprintFramework\Extensions\modpackinstaller;
 
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -16,6 +17,12 @@ class ModpackInstallerController extends ClientApiController
      * the panel waits for (download 600 s + extraction 900 s).
      */
     public const INSTALL_LOCK_SECONDS = 1800;
+
+    /**
+     * Installs that may run at the same time on the whole panel. Each one keeps a PHP-FPM worker busy until Wings
+     * has finished, and the worker pool is shared with the rest of the panel.
+     */
+    public const MAX_CONCURRENT_INSTALLS = 2;
 
     public function __construct(
         private CurseForgeClient $curseforge,
@@ -100,7 +107,23 @@ class ModpackInstallerController extends ClientApiController
         }
 
         try {
-            return $this->runInstall($server, (int) $data['mod_id'], (int) $data['server_pack_file_id']);
+            // At most MAX_CONCURRENT_INSTALLS on the whole panel. Each slot is a lock with a fixed name and no
+            // CurseForge data, like the per-server lock.
+            $slot = $this->takeInstallSlot();
+            if ($slot === null) {
+                return new JsonResponse([
+                    'error' => sprintf(
+                        '%d modpack installs are already running on this panel. Try again shortly.',
+                        self::MAX_CONCURRENT_INSTALLS
+                    ),
+                ], 422);
+            }
+
+            try {
+                return $this->runInstall($server, (int) $data['mod_id'], (int) $data['server_pack_file_id']);
+            } finally {
+                $slot->release();
+            }
         } finally {
             $lock->release();
         }
@@ -112,8 +135,42 @@ class ModpackInstallerController extends ClientApiController
         return 'modpackinstaller:install-lock:' . $server->uuid;
     }
 
+    /** Name of one of the panel-wide install slots (0 to MAX_CONCURRENT_INSTALLS - 1). */
+    public static function installSlotKey(int $slot): string
+    {
+        return 'modpackinstaller:install-slot:' . $slot;
+    }
+
+    private function takeInstallSlot(): ?Lock
+    {
+        for ($i = 0; $i < self::MAX_CONCURRENT_INSTALLS; $i++) {
+            $slot = Cache::lock(self::installSlotKey($i), self::INSTALL_LOCK_SECONDS);
+            if ($slot->get()) {
+                return $slot;
+            }
+        }
+
+        return null;
+    }
+
     private function runInstall(Server $server, int $modId, int $serverPackFileId): JsonResponse
     {
+        // Extracting into a running server can corrupt its world and files. Checked with Wings before any
+        // CurseForge request, so a refusal costs no API calls.
+        try {
+            $state = $this->installer->powerState($server);
+        } catch (InstallException $e) {
+            return new JsonResponse(['error' => $e->getMessage()], 422);
+        }
+        if ($state !== 'offline') {
+            return new JsonResponse([
+                'error' => sprintf(
+                    'The server is %s. Stop it first (Console tab), then start the install again. Nothing was downloaded.',
+                    $state === 'unknown' ? 'not stopped' : $state
+                ),
+            ], 422);
+        }
+
         try {
             $download = $this->curseforge->serverPackDownload($modId, $serverPackFileId);
         } catch (CurseForgeException $e) {
@@ -133,12 +190,12 @@ class ModpackInstallerController extends ClientApiController
         @set_time_limit(900);
 
         try {
-            $this->installer->pullAndExtract($server, $download['url'], $fileName);
+            $warnings = $this->installer->pullAndExtract($server, $download['url'], $fileName, $download['fileLength']);
         } catch (InstallException $e) {
             return new JsonResponse(['error' => $e->getMessage()], 422);
         }
 
-        return new JsonResponse(['status' => 'installed', 'file' => $fileName]);
+        return new JsonResponse(['status' => 'installed', 'file' => $fileName, 'warnings' => $warnings]);
     }
 
     /**

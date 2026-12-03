@@ -62,16 +62,17 @@ subusers upload without `file.create`, the permission this extension relies on).
 
 All endpoints are POST, require the `file.create` server permission, and return errors as
 `{"error": "..."}` with HTTP 422 (403 for a missing permission). The CurseForge key never leaves the panel.
-Only one install runs per server at a time; a second one gets a 422 until the first finishes.
+Only one install runs per server at a time, and at most 2 on the whole panel; another one gets a 422 until one
+finishes. An install is refused (422, before any CurseForge request) unless Wings reports the server as stopped.
 Responses carry `Cache-Control: no-store`. When the author has disabled third-party distribution the error body also
 has `distributionDisabled: true` and `projectUrl`. A CurseForge rate limit (HTTP 429) is reported as an error that
 includes CurseForge's `Retry-After` value; the extension never retries on its own.
 
 | Endpoint | Body | Returns |
 |---|---|---|
-| `/search` | `query` (optional, max 100), `index` (default 0), `page_size` (1-50, default 20) | `results[]` (`id`, `name`, `slug`, `summary`, `thumbnailUrl`, `downloadCount`, `hasServerPack`, `authors`, `projectUrl`, `distributionDisabled`), `index`, `pageSize`, `totalCount`, `hasMore`. Calls CurseForge `/v1/mods/search` with gameId 432, classId 4471, sorted by popularity. |
+| `/search` | `query` (optional, max 100), `index` (default 0), `page_size` (1-50, default 20) | `results[]` (`id`, `name`, `slug`, `summary`, `thumbnailUrl` (null unless https on forgecdn.net or curseforge.com), `downloadCount`, `hasServerPack`, `authors`, `projectUrl`, `distributionDisabled`), `index`, `pageSize`, `totalCount`, `hasMore`. Calls CurseForge `/v1/mods/search` with gameId 432, classId 4471, sorted by popularity. |
 | `/resolve` | `query` (ID, URL or slug) | `modpack` (`id`, `name`, `slug`, `authors`, `projectUrl`), `versions[]` that have a server pack, `filesChecked`, and `filesTruncated` (true when the pack has more files than the 250 checked). Refused when distribution is disabled. |
-| `/install` | `mod_id`, `server_pack_file_id` | `{status, file}` after Wings downloads and extracts the pack. Checks the distribution setting again first. |
+| `/install` | `mod_id`, `server_pack_file_id` | `{status, file, warnings[]}` after Wings downloads and extracts the pack. Checks the distribution setting again first. `warnings` lists problems after a successful install (for example an archive that could not be removed). |
 
 ## Verify on a dev panel
 
@@ -123,16 +124,23 @@ results' "server pack" badge misses a pack that has one.
   shared with the rest of the panel UI.
 - Extraction can overwrite existing files. The UI warns, but there is no automatic backup yet.
 - The downloaded archive is deleted after a successful extraction and kept if extraction fails. If Wings refuses the
-  delete (Wings 1.13.6+ applies the egg's file denylist to deletes), the archive stays in the server root and the
-  extension still reports success.
+  delete (Wings 1.13.6+ applies the egg's file denylist to deletes), the archive stays in the server root and the page
+  shows a warning.
+- If a file or folder with the archive's name already exists in the server root, the install is refused, so the
+  extension never overwrites or deletes a file it did not download. A download that fails partway is removed. A
+  download the panel stopped waiting for (after 600 s) is left to Wings, which keeps downloading.
+- The file's size is checked against the size CurseForge lists: against the CDN's `Content-Length` before downloading
+  (skipped when the CDN sends none), and against the downloaded file before extracting (a mismatch is removed).
+  There is no checksum check: Wings offers no endpoint for one.
 - Wings checks free disk space before extracting, then writes the files one by one. If extraction fails partway, the
   files written so far stay in the server root next to the archive; nothing is rolled back.
 - Some files CurseForge marks as server packs are not runnable as they are: some are in client manifest format
   (`manifest.json` plus `overrides/`), and some are small bootstrappers that download the server on first start. The
   extension installs them as they are and does not warn yet.
 - Each install keeps one PHP-FPM worker busy for the whole download and extraction (up to 15 minutes). PHP-FPM's
-  default pool (`pm.max_children = 5` on Ubuntu/Debian) is shared with the rest of the panel, so several installs at
-  once can make the panel unresponsive until they finish. Raise `pm.max_children` if your panel serves many users.
+  default pool (`pm.max_children = 5` on Ubuntu/Debian) is shared with the rest of the panel, so the extension runs at
+  most 2 installs at once on the whole panel; a third gets "try again shortly". Two running installs still take 2 of
+  the 5 workers: raise `pm.max_children` if your panel serves many users.
 
 ## Terms and compliance
 
