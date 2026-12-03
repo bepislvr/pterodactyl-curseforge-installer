@@ -156,3 +156,5 @@ Open question, not yet answered by CurseForge: the terms forbid to "save or cach
 The whole purpose of this extension is to put a server pack file, on the user's request, onto that user's own server.
 Whether that counts as saving API data, or as distribution that needs more than the author's toggle, is for CurseForge
 to say.
+
+Licensed under the MIT License; see `LICENSE`.

@@ -12,7 +12,7 @@ info:
   author: "you@example.com"
   # No icon file ships yet. A non-empty value that points to a missing file is a fatal install error.
   icon: ""
-  website: ""
+  website: "https://github.com/bepislvr/pterodactyl-curseforge-installer"
 
 admin:
   view: "admin/view.blade.php"
