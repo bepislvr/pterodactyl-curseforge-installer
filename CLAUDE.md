@@ -9,9 +9,9 @@ This scaffold was written from memory without a running panel. Make it actually 
 
 1. (Done by reading, see Verification record.)
 2. (Done, see "Run record (phase 2)".) `blueprint -build` passes on a real panel.
-3. Needs Wings + a real CurseForge API key. Test with 2-3 real packs that have server packs, plus one without a server pack, plus one
-   with downloads disabled, and confirm each error path shows a clear message.
-4. Then work through the roadmap below. (Search UI is done and runs on the panel; not yet tried with real CurseForge data.)
+3. (Done 2026-12-03, see "Live CurseForge run".) Tested on Wings with a real CurseForge API key: 3 real packs with server
+   packs, one without a server pack, one with downloads disabled.
+4. Then work through the roadmap below and "Open items". (Search UI runs on the panel and was tried with real data.)
 
 ## Verification record (phase 1, by reading sources; nothing was run)
 
@@ -56,7 +56,7 @@ Corrected
 - Admin view no longer echoes the stored API key into the HTML; blank field keeps the current key.
 
 Still unknown (needs a real CurseForge API key)
-- CurseForge game ID 432 and class ID 4471: **checked by code, not yet confirmed against the live API.** They are not
+- CurseForge game ID 432 and class ID 4471: **confirmed against the live API on 2026-12-03** (see "Live CurseForge run"). They are not
   stated in the docs (only seen in third-party usage, itzg/docker-minecraft-server issue 3591). See "CurseForge ID check".
 - `downloadUrl` is documented as a plain string; null when the author disables
   distribution is community knowledge. An empty value is treated as the author's refusal (see "Terms compliance").
@@ -151,7 +151,8 @@ typing only from 3 characters (see "Terms compliance"). `pagination.totalCount` 
 
 ## CurseForge ID check (2026-11-13; tested with Http::fake() only)
 
-Status of game ID 432 / class ID 4471: **checked by code, not yet confirmed against the live API** (no real key was available).
+Status of game ID 432 / class ID 4471: **confirmed against the live API on 2026-12-03** (`checkIds()` returned `ok`;
+see "Live CurseForge run").
 
 - Defined once, as `CurseForgeClient::GAME_ID_MINECRAFT` and `CurseForgeClient::CLASS_ID_MODPACKS`. Nothing else may hardcode them.
 - `CurseForgeClient::checkIds(?string $apiKey)` calls `GET /v1/games/432` and `GET /v1/categories?gameId=432&classesOnly=true`
@@ -164,7 +165,7 @@ Status of game ID 432 / class ID 4471: **checked by code, not yet confirmed agai
   names CurseForge returned, and API data must not be stored). A blank save skips it.
 - Assumed response shapes (from the Core API schema, not seen live): Game `{id,name,slug}`, Category `{id,gameId,name,slug,isClass}`.
   The game passes on slug `minecraft` or name `Minecraft`; the class on slug `modpacks` or name `Modpacks`.
-- Tests: `tests/` is a dev-only harness (Orchestra Testbench 9 / Laravel 11, PHPUnit 11; stubs for the Blueprint libraries
+- Tests: `tests/` is a dev-only harness (Orchestra Testbench 10 / Laravel 12 since 2026-12-03, PHPUnit 11; stubs for the Blueprint libraries
   and panel base classes in `tests/stubs`). Not part of the extension: install/`-build` do not install it, and exports exclude it
   (see "Exports exclude tests/").
   `composer install -d tests && tests/vendor/bin/phpunit -c tests/phpunit.xml`. `Http::preventStrayRequests()` is on, so no test
@@ -261,6 +262,78 @@ Open items that code cannot settle:
 6. Whether a missing `downloadUrl` should stay a hard refusal; removing the `/download-url` attempt is the cautious
    reading and may refuse packs that the API would have served (user, after real-key testing).
 7. The text of the submitted application versus this code (user).
+
+## Panel dependency advisories (2026-12-03, read only)
+
+`composer audit --locked` (with `--no-plugins --no-scripts`) on the `composer.lock` of the pterodactyl/panel tags.
+- v1.15.2: 48 advisories at about 18:20 UTC, 60 at 19:43 UTC. The lockfile did not change. In between, Packagist
+  published a batch of laravel/framework advisories (18 reported 2026-12-03 between 18:00 and 18:55 UTC), so
+  laravel/framework went from 10 to 22. Every other package count was the same in both runs.
+- v1.15.3 (2026-11-30, "security release"): its `composer.lock` and `composer.json` are byte-identical to v1.15.2, so
+  it has the same 60 advisory IDs (1 critical, 13 high, 23 medium, 6 low, 17 unrated).
+- All 60 are in Pterodactyl's own dependencies, not in this extension, which adds no PHP dependencies. Operators
+  cannot clear them by updating the panel to 1.15.3. The reason to upgrade to 1.15.3 is its code fix
+  (`DatabaseRepository`, "Fixes unescaped wildcard"). The README requires panel 1.15.3+ and Wings 1.12.3+.
+- No open pterodactyl/panel PR or issue updates these dependencies (searched 2026-12-03).
+- Wings v1.13.6 (2026-12-01, no release notes) adds egg file-denylist checks to the file endpoints and to compression.
+  The live CurseForge run below used Wings 1.13.5.
+
+## Live CurseForge run (2026-12-03, real API key)
+
+Setup: the test VM from phase 2b (panel v1.15.2, Blueprint beta-2026-08, Wings 1.13.5), running the uncommitted
+`review-fixes` code. The admin's saved key was used server-side only; it was never printed or stored. Each case went
+through `ModpackInstallerController` in the panel process (permission check, install lock, CurseForge checks, CDN
+redirect check, Wings pull/extract/delete), so the browser and nginx layers were skipped. Installs went into a temporary
+server (Forge egg, `skip_scripts`, never started), and the root was emptied and confirmed empty between packs. Afterwards
+the temporary server and its allocation were deleted with the panel's services. A before/after snapshot of
+nodes, users, servers, allocations and subusers was identical. Only summaries were kept; no API response was saved.
+
+ID check: `checkIds()` against the live API returned `ok` (game 432 = Minecraft, class 4471 = Modpacks). CONFIRMED.
+
+| Case | Pack (project ID) | Result | Evidence |
+|---|---|---|---|
+| Search and pagination | popular p1/p2, query, index 9950, nonsense query | PASSED: 20 per page, no p1/p2 overlap, `hasMore` false at 9950, 0 results without error | RAN |
+| 1 Install | Tensura Neo Otherworld (1478248), 176 MB | PASSED: installed in 51.1 s, archive removed. Contents are manifest format (`manifest.json`, `overrides/`), not a runnable server | RAN |
+| 2 Install | SkyFactory 4 (296062), 231 MB | PASSED: installed in 69.4 s wall clock (0.7 s CDN HEADs, ~68.7 s download + extract + delete), runnable layout (`ServerStart.sh`, Forge installer) | RAN |
+| 2 Timeouts | same | Fits: nginx `fastcgi_read_timeout 300`, pull 600 s, browser 15 min, `set_time_limit(900)`, no FPM `request_terminate_timeout` | INFERRED |
+| 3 Install | Craftoria (1039252), 7,806 bytes | PASSED: installed in 0.9 s, archive removed. API `fileLength` = CDN `Content-Length` = 7,806. Contents: a bootstrapper (`startserver.sh` downloads ServerStarter from GitHub on first run) | RAN |
+| 4 No server pack | FTB Evolution 2 (1731757) | PASSED: 422 "This modpack has no server pack…" | RAN |
+| 5a Downloads disabled, lookup | NightfallCraft (1354886) | PASSED: 422 refusal with `distributionDisabled` and `projectUrl` after 1 call; no file list requested | RAN |
+| 5b Downloads disabled, direct `/install` | same, server pack file ID 9330273 | PASSED: same refusal after 1 call, before any file lookup; no CDN request, nothing sent to Wings | RAN |
+| 6 Permission | subuser without `file.create` | PASSED: 403 on resolve and install, 0 CurseForge calls, no CDN request | RAN |
+
+Confirmed on real data (RAN):
+- `downloadUrl` is on `edge.forgecdn.net`. Redirect chain: HEAD `edge.forgecdn.net` -> 302 (no `Content-Length`) ->
+  HEAD `mediafilez.forgecdn.net` -> 200 with `Content-Length`, which equalled the API's `fileLength` on all 3 files. One
+  hop, inside the allowlist and the 3-redirect limit.
+- Projects with `allowModDistribution=false` that have a server pack return `downloadUrl: null` (2 projects seen).
+- The resolve call costs 1 + one call per 50 files (Craftoria: 73 files, 3 calls).
+- CurseForge API calls for the whole run: 27 (ID check 2, search 5, candidate scan 2, Craftoria size check 1,
+  case 1 4, case 2 4, case 3 5, case 4 2, case 5a 1, case 5b 1, case 6 0). No 429 was seen.
+
+Known limitations / follow-ups:
+- a) Some files marked `isServerPack` are not runnable as is. Tensura is in manifest format; Craftoria is a 7.8 KB
+  bootstrapper that downloads the server from GitHub on first run. Possible follow-up: show a warning when the extracted
+  root has `manifest.json` and no server start script, or when the server pack is under ~1 MB. Not for this PR.
+- b) Measured ~3.5 MB/s from the CDN on this VM, so packs over ~1 GB exceed nginx's 300 s and the UI shows "may still be
+  running". This puts a number on the existing timeout limitation (see roadmap item 3, polling Wings).
+- c) The extension downloads the server pack only from CurseForge's CDN, but bootstrap packs (Craftoria) download
+  further files from other hosts (GitHub, mod hosts) when the server is first started. The extension does not
+  control that. Stated in the README.
+
+## Open items (as of 2026-12-03)
+
+Deferred to a later session:
+1. `conf.yml` `author` is still the placeholder `you@example.com` (the owner chose to skip it for now).
+2. The API key is stored unencrypted in the `settings` table. Encrypt it with Laravel `Crypt` and treat a
+   `DecryptException` as "no key", with a fallback or re-entry path for keys saved before the change.
+3. Thumbnails are checked for https only, not for host, so the browser loads whatever host the API names (and that host
+   sees the user's IP). Restrict them to the CDN hosts, for example with `isAllowedDownloadUrl()`.
+4. There is no Mojang/Minecraft non-affiliation line next to the CurseForge one (README, admin view, page footer).
+5. Questions for CurseForge: see "Open items that code cannot settle" under "Terms compliance" (items 1-4, 6-7).
+6. Follow-ups a), b) and c) under "Live CurseForge run".
+7. Re-test on Wings v1.13.6 (2026-12-01, no release notes; it changes file and compression code). Upgrading the
+   test VM needs the owner's go-ahead and a VM snapshot first.
 
 ## Conventions
 
