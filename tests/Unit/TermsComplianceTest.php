@@ -202,6 +202,12 @@ class TermsComplianceTest extends TestCase
         return $this->storage . '/framework/cache/data/' . substr($hash, 0, 2) . '/' . substr($hash, 2, 2) . '/' . $hash;
     }
 
+    /** Where the file cache keeps a lock. Since Laravel 12, FileStore::lock() names the entry "file-store-lock:<name>". */
+    private function lockFileFor(string $name): string
+    {
+        return $this->cacheFileFor('file-store-lock:' . $name);
+    }
+
     /** Fails if anything was written to cache, database or logs, or if a canary or the key is in any stored file. */
     private function assertNothingPersisted(): void
     {
@@ -298,7 +304,7 @@ class TermsComplianceTest extends TestCase
         $this->assertSame($lockKey, ModpackInstallerController::installLockKey($server));
         $this->assertIsArray($during, 'The installer was never called.');
         $this->assertCount(1, $during, 'Exactly one cache entry may exist during an install: the lock.');
-        $this->assertSame($this->cacheFileFor($lockKey), $during[0][0], 'The only cache entry must be the install lock.');
+        $this->assertSame($this->lockFileFor($lockKey), $during[0][0], 'The only cache entry must be the install lock.');
         $this->assertMatchesRegularExpression('/^\d{10}s:16:"[A-Za-z0-9]{16}";$/', $during[0][1],
             'The lock may hold an expiry time and a random owner token, nothing else.');
         foreach ([...self::CANARIES, self::KEY] as $canary) {
