@@ -38,15 +38,20 @@ class CurseForgeClient
      */
     public const MAX_FILE_PAGES = 5;
 
-    public function __construct(private BlueprintExtensionLibrary $blueprint)
+    private ApiKeyStore $keys;
+
+    public function __construct(BlueprintExtensionLibrary $blueprint)
     {
+        $this->keys = new ApiKeyStore($blueprint);
     }
 
     private function http(?string $key = null): PendingRequest
     {
-        $key ??= (string) $this->blueprint->dbGet('modpackinstaller', 'api_key');
+        $key ??= $this->keys->get() ?? '';
         if ($key === '') {
-            throw new CurseForgeException('No CurseForge API key is configured. Ask an administrator to set one.');
+            throw new CurseForgeException($this->keys->status() === ApiKeyStore::UNREADABLE
+                ? 'The saved CurseForge API key cannot be read (the panel\'s APP_KEY may have changed). Ask an administrator to enter it again.'
+                : 'No CurseForge API key is configured. Ask an administrator to set one.');
         }
 
         return Http::baseUrl(self::BASE_URL)

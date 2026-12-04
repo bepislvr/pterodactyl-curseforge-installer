@@ -3,6 +3,12 @@
     <strong>API key removed.</strong> Search and installs are disabled until a new key is saved.
   </div>
 @endif
+@if (!empty($keyUnreadable) && empty($idCheck))
+  <div class="alert alert-warning">
+    <strong>The saved API key cannot be decrypted.</strong> This happens when the panel's APP_KEY has changed.
+    Search and installs are disabled until you enter the key again (or remove it below).
+  </div>
+@endif
 @if (isset($idCheck) && is_array($idCheck))
   <div class="alert {{ $idCheck['ok'] ? 'alert-success' : 'alert-warning' }}">
     <strong>API key saved.</strong>
@@ -32,8 +38,8 @@
         />
         <p class="text-muted small">
           Apply for your own key with CurseForge (see the README, "Terms and compliance"). A key is personal:
-          do not share it or reuse someone else's. It is stored in the panel database, only used server-side
-          and never shown again.
+          do not share it or reuse someone else's. It is stored in the panel database, encrypted with the panel's
+          APP_KEY, only used server-side and never shown again.
         </p>
       </div>
       @if ($hasKey)

@@ -19,6 +19,13 @@ use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\FakeDb;
  */
 class CheckIdsTest extends TestCase
 {
+    use StoredKey;
+
+    protected function getEnvironmentSetUp($app): void
+    {
+        $app['config']->set('app.key', self::testAppKey());
+    }
+
     public const GAME_URL = 'https://api.curseforge.com/v1/games/432';
     public const CATEGORIES_URL = 'https://api.curseforge.com/v1/categories*';
 
@@ -79,11 +86,22 @@ class CheckIdsTest extends TestCase
 
     public function test_uses_stored_key_when_none_given(): void
     {
-        FakeDb::$data['modpackinstaller::api_key'] = 'stored-key';
+        $this->seedEncryptedKey('stored-key');
         Http::fake([self::GAME_URL => Http::response(self::game()), self::CATEGORIES_URL => Http::response(self::classes())]);
 
         $this->assertTrue($this->client()->checkIds()->isOk());
         Http::assertSent(fn (Request $r) => $r->hasHeader('x-api-key', 'stored-key'));
+    }
+
+    public function test_a_plaintext_key_from_an_older_version_passes_the_check_and_is_encrypted(): void
+    {
+        $this->seedPlaintextKey('stored-key');
+        Http::fake([self::GAME_URL => Http::response(self::game()), self::CATEGORIES_URL => Http::response(self::classes())]);
+
+        $this->assertTrue($this->client()->checkIds()->isOk());
+        Http::assertSent(fn (Request $r) => $r->hasHeader('x-api-key', 'stored-key'));
+        Http::assertSentCount(2);
+        $this->assertSame('stored-key', $this->storedKey());
     }
 
     public function test_no_key_is_reported_without_a_request(): void

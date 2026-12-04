@@ -242,7 +242,7 @@ Sources, fetched as raw pages with curl and read in full on 2026-11-14 (READ; qu
 | 1 | T 3.1: Developer shall not "save or cache any data obtained through the API or SDK" | `app/CurseForgeClient.php` (all calls), `app/ModpackInstallerController.php`, `admin/controller.php`, `dashboard/ModpackInstaller.tsx` | Compliant after fix, for API responses | Was not compliant in one place: the ID check result (game and class names from CurseForge) was flashed to the session. Now rendered in the save response. Whole repo searched: no Cache, DB, Log, Storage, file or browser-storage call touches API data; the only stored value is the API key. JSON responses now send `Cache-Control: no-store`. `TermsComplianceTest` and `AdminSaveTest` fail on any write (RAN). |
 | 2 | T 3.1, same quote, applied to the server pack file itself | `app/WingsPackInstaller.php` | **Unclear: needs CurseForge's answer** | The file is saved to the user's own server on request; that is the product. Behaviour unchanged. |
 | 3 | T 2.3: "Upon the External App exceeding a certain quota, to be decided and updated from time to time" | `dashboard/ModpackInstaller.tsx` (search), `CurseForgeClient::get()` | Compliant after fix (quota itself is not published) | Was: one search on every page load and on every typing pause. Now: no request on page load; typing searches from 3 characters after 400 ms; Search button or Enter otherwise; an identical in-flight search is not sent twice. Calls per action: search 1, lookup 2, install 2, key save 2. No retry loops anywhere (READ). 429 gives a message with `Retry-After` and is not retried (RAN with fakes). |
-| 4 | T 2.2: the API Key "is non-transferable and may not be shared with any third party. Developer may not disclose the API Key to any third party" | `admin/controller.php`, `admin/view.blade.php`, `CurseForgeClient::http()`, README | Compliant in code; distribution model needs the user's decision | No key in the repo. Entered per installation, never echoed, sent only to `api.curseforge.com` (test asserts it is not sent to the CDN hosts), not logged. Stored unencrypted in the `settings` table (documented). Whether every panel admin applying for their own key is what CurseForge expects: ask CurseForge. |
+| 4 | T 2.2: the API Key "is non-transferable and may not be shared with any third party. Developer may not disclose the API Key to any third party" | `admin/controller.php`, `admin/view.blade.php`, `CurseForgeClient::http()`, README | Compliant in code; distribution model needs the user's decision | No key in the repo. Entered per installation, never echoed, sent only to `api.curseforge.com` (test asserts it is not sent to the CDN hosts), not logged. Stored in the `settings` table, encrypted with the panel's APP_KEY since PR 4 (see "Key encryption"; was plain text, documented). Whether every panel admin applying for their own key is what CurseForge expects: ask CurseForge. |
 | 5 | T 9: on termination "promptly delete or destroy all copies of any API Key" | `admin/controller.php` | Compliant after fix | The admin page could not remove a key (a blank save kept it). Added "Remove the saved key" (`dbForget`). Database backups are the operator's job. |
 | 6 | D: authors choose whether "3rd party developers can or cannot distribute your project information and files"; A: reviewers look at "How it takes Authors' consent when it comes to third party distribution of their creations" | `CurseForgeClient::resolveModpack()`, `serverPackDownload()`, `searchModpacks()` | Compliant after fix | Was: `allowModDistribution` unused; on a missing `downloadUrl` the code made a second attempt through `/download-url`. Now: explicit `false` is refused at lookup and again at install (before the file is looked up), with a link to the project page; an empty `downloadUrl` is refused the same way and the second attempt is gone. Search results flag such packs and clicking one makes no request. RAN with fakes. Real API behaviour for such packs: not seen. |
 | 7 | T 3.1: shall not "circumvent any security mechanisms of the Platform, Platform API and/or any SDK" | whole repo | Compliant | No scraping, no guessed URL patterns, no user-agent override (READ: the only hosts contacted are `api.curseforge.com` and, by HEAD, the CDN URL the API returned). |
@@ -452,6 +452,48 @@ allocation deleted with the panel's services.
 - Case 3 makes its 2 API calls and 2 CDN HEADs before refusing: the file name comes from the file lookup, and the root
   is listed only in `pullAndExtract()`.
 
+## Key encryption (2026-12-03, PR 4 of the audit plan)
+
+What changed:
+- `app/ApiKeyStore.php` is the only code that reads or writes the key. `save()` stores `"enc:v1:" .
+  Crypt::encryptString($key)` through Blueprint's `dbSet()` (Laravel's encrypter: AES-256-CBC with a MAC, keyed by the
+  panel's `APP_KEY`, a fresh IV per save). `get()` decrypts. `forget()` deletes the row (`dbForget`), whatever it holds.
+- Migration: a stored value without the `enc:v1:` prefix is a plaintext key from an older version. `get()` (and
+  `status()`) re-saves it encrypted, then returns it. So the first search, lookup, install, ID check or admin-page view
+  after upgrading encrypts it. No install script is needed.
+- A value with the prefix that does not decrypt (`DecryptException`, most likely a changed `APP_KEY`) is UNREADABLE:
+  treated as no usable key, never deleted or overwritten by reading, never sent anywhere. The client API answers
+  422 "The saved CurseForge API key cannot be read (the panel's APP_KEY may have changed). Ask an administrator to
+  enter it again." The admin page shows a warning, offers removal, and a new save replaces it.
+- `CurseForgeClient` and the admin controller both build an `ApiKeyStore` from their Blueprint library. The admin
+  view says the key is encrypted with the panel's APP_KEY.
+- Not changed: the key is still decrypted in PHP memory for each CurseForge call, and anyone with the database and
+  `.env` (APP_KEY) can decrypt it.
+- Rolling back to code before this change would send `enc:v1:...` as the key: CurseForge would refuse it (401/403) until
+  the key is entered again. (INFERRED)
+
+Tests (RAN): 308 tests. New: `ApiKeyStoreTest` (13: format, fresh IV per save, admin and client library share the
+record, plaintext migration through `get()`, `status()`, a search and an install, missing/empty/odd values, another
+APP_KEY, garbage after the prefix, the unreadable and no-key messages, removal in every state). `AdminSaveTest` +4
+(opening the page migrates and never shows the key, a migrated key passes the ID check, an unreadable key is reported
+and can be replaced or removed). `CheckIdsTest` +1 (plaintext key passes the check and is encrypted). Every existing
+test that reads the stored key now goes through `StoredKey::storedKey()`, which requires the `enc:v1:` format and fails
+if any `dbSet()` write (logged by the fake store in `FakeDb::$writes`) ever held the key in plain text. The test bases
+set a fixed test APP_KEY. Eight deliberate breakages (plaintext save, no migration, unreadable used as plaintext or
+deleted, no-op removal, admin saving plaintext, client reading the raw value, lost unreadable message) are each caught;
+the admin-plaintext one only after adding the write log.
+
+Live migration on the test panel (RAN 2026-12-03, branch built on panel 1.15.3, key never printed):
+- Before: the one settings row `modpackinstaller::api_key` held the key in plain text.
+- `ApiKeyStore::get()` in the panel process returned the same key; afterwards the row starts with `enc:v1:`, no longer
+  contains the key, decrypts to the same key, is still the only row for the extension, `status()` is ok, and a second
+  read changes nothing. (A rollback that writes the original row back if any check failed was ready; it was not needed.)
+- `CurseForgeClient::checkIds()` with no key passed, so with the stored, decrypted key: status `ok`. 2 CurseForge API
+  calls (RAN, counted per response).
+- Plaintext copies afterwards (RAN, key fed to grep on stdin, counts only): 0 settings rows, 0 files in panel `storage/`
+  and `bootstrap/cache`, 0 files under `/var/lib/mysql` (data, undo and redo files), 0 Redis keys. Proxmox snapshots
+  taken before the migration still hold the plaintext key (INFERRED).
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
 **Remaining work for Claude/code is tracked in `.github/TODO.md`** (status, size, planned PR, link back here). This
@@ -474,7 +516,8 @@ Planned PRs, in this order, one at a time (each waits for the owner's merge):
    `settings` (RAN: the stored value contains the key verbatim). Use Laravel `Crypt` on save and decrypt on read, keep
    reading old plaintext values, and treat a `DecryptException` as "no key, re-enter". "Remove the saved key" must still
    delete the row. Add tests for migrating a plaintext key. Before merging, show on the test panel that the saved key
-   still works after migration (the ID check passes; the key is never printed).
+   still works after migration (the ID check passes; the key is never printed). Implemented on branch `key-encryption`
+   (see "Key encryption" below). Pending merge.
 5. Unrunnable-pack warning (follow-up a): warn, never block, when the root has `manifest.json` and no start script, or
    the archive is under about 1 MB.
 
