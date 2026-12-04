@@ -556,8 +556,7 @@ Planned PRs, in this order, one at a time (each waits for the owner's merge):
    delete the row. Add tests for migrating a plaintext key. Before merging, show on the test panel that the saved key
    still works after migration (the ID check passes; the key is never printed). See "Key encryption" above.
 5. Unrunnable-pack warning (follow-up a): warn, never block, when the root has `manifest.json` and no start script, or
-   the archive is under about 1 MB. Implemented on branch `unrunnable-pack-warning` (see "Unrunnable-pack warning").
-   Pending merge.
+   the archive is under about 1 MB. Merged as PR #12 (9a4c52b, 2026-12-04; see "Unrunnable-pack warning").
 
 Not yet verified (tests, no code; deferred by the owner):
 - A real pack through the browser, nginx and PHP-FPM (the live run called the controller in-process), and a server
