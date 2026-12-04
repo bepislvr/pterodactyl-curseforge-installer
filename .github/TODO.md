@@ -16,11 +16,11 @@ Update this file in the same PR that changes an item's status.
 
 Done: install robustness, merged as [#9](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/9) on 2026-12-03 (its live `running` check is item 6).
 Done: export hook removal (item 2), merged as [#10](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/10) on 2026-12-03. `.tests/`, `.claude/CLAUDE.md` and `.github/` stay out of exports; the owner confirmed `.claude/CLAUDE.md` loads as a memory file.
+Done: key encryption (item 3), merged as [#11](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/11) on 2026-12-04; the ID check passed with the encrypted key after the merge.
 
 | # | Item | Status | Size | PR | Details |
 |---|---|---|---|---|---|
-| 3 | Key encryption (review #12): `ApiKeyStore` encrypts with the panel's APP_KEY, migrates a plaintext key on first read, treats an undecryptable value as "enter the key again", removal deletes the row; migration tests; live migration on the test panel done and the ID check passed (2 calls) | in review | M | PR 4 of the plan (branch `key-encryption`) | [Key encryption](../.claude/CLAUDE.md#key-encryption-2026-12-03-pr-4-of-the-audit-plan) |
-| 4 | Unrunnable-pack warning (follow-up a): warn, never block, when the root has `manifest.json` and no start script, or the archive is under about 1 MB | planned | S | PR 5 of the plan | [Live CurseForge run](../.claude/CLAUDE.md#live-curseforge-run-2026-12-03-real-api-key) (follow-up a) |
+| 4 | Unrunnable-pack warning (follow-up a): after a successful install, warn (never block) when the root has `manifest.json` and no `.sh`/`.bat`/`.cmd` start script, or the archive is under 1 MiB; tests and 9 deliberate breakages; live on Tensura (manifest warning) and Craftoria (size warning) | in review | S | PR 5 of the plan (branch `unrunnable-pack-warning`) | [Unrunnable-pack warning](../.claude/CLAUDE.md#unrunnable-pack-warning-2026-12-04-pr-5-of-the-audit-plan) |
 
 ## Verification still to do (tests only, no code)
 
