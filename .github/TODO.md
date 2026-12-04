@@ -17,10 +17,9 @@ Update this file in the same PR that changes an item's status.
 Done: install robustness, merged as [#9](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/9) on 2026-12-03 (its live `running` check is item 6).
 Done: export hook removal (item 2), merged as [#10](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/10) on 2026-12-03. `.tests/`, `.claude/CLAUDE.md` and `.github/` stay out of exports; the owner confirmed `.claude/CLAUDE.md` loads as a memory file.
 Done: key encryption (item 3), merged as [#11](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/11) on 2026-12-04; the ID check passed with the encrypted key after the merge.
+Done: unrunnable-pack warning (item 4), merged as [#12](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/12) on 2026-12-04; live on Tensura (manifest warning) and Craftoria (size warning).
 
-| # | Item | Status | Size | PR | Details |
-|---|---|---|---|---|---|
-| 4 | Unrunnable-pack warning (follow-up a): after a successful install, warn (never block) when the root has `manifest.json` and no `.sh`/`.bat`/`.cmd` start script, or the archive is under 1 MiB; tests and 9 deliberate breakages; live on Tensura (manifest warning) and Craftoria (size warning) | in review | S | PR 5 of the plan (branch `unrunnable-pack-warning`) | [Unrunnable-pack warning](../.claude/CLAUDE.md#unrunnable-pack-warning-2026-12-04-pr-5-of-the-audit-plan) |
+All planned PRs are merged.
 
 ## Verification still to do (tests only, no code)
 
