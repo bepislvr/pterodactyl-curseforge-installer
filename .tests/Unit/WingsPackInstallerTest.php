@@ -27,6 +27,12 @@ class WingsPackInstallerTest extends TestCase
 {
     private const URL = 'https://mediafilez.forgecdn.net/files/2002/100/ServerPack-1.0.zip';
     private const FILE = 'ServerPack-1.0.zip';
+    /** A normal server pack size (well above SMALL_PACK_BYTES). */
+    private const BIG = 184729659;
+
+    private const MANIFEST_WARNING = 'The server root has a manifest.json file but no start script (.sh, .bat or .cmd). '
+        . 'The pack may be in CurseForge\'s client format and may need extra setup before it can start, such as installing '
+        . 'the mod loader and the mods it lists. Check its CurseForge page for server instructions.';
 
     /** A fake file repository: a server root listing that changes as files are pulled and deleted. */
     private function files(): object
@@ -44,6 +50,11 @@ class WingsPackInstallerTest extends TestCase
             public ?DaemonConnectionException $deleteError = null;
             public ?DaemonConnectionException $decompressError = null;
             public ?DaemonConnectionException $listError = null;
+            /** Thrown by listings made after the archive was extracted. */
+            public ?DaemonConnectionException $listErrorAfterExtract = null;
+            /** @var array<int,array> entries the extraction "writes" into the root */
+            public array $extracted = [];
+            public bool $didExtract = false;
 
             public function getHttpClient(array $headers = []): Client
             {
@@ -74,6 +85,9 @@ class WingsPackInstallerTest extends TestCase
                 if ($this->listError !== null) {
                     throw $this->listError;
                 }
+                if ($this->didExtract && $this->listErrorAfterExtract !== null) {
+                    throw $this->listErrorAfterExtract;
+                }
 
                 return $this->root;
             }
@@ -95,6 +109,8 @@ class WingsPackInstallerTest extends TestCase
                 if ($this->decompressError !== null) {
                     throw $this->decompressError;
                 }
+                $this->didExtract = true;
+                array_push($this->root, ...$this->extracted);
 
                 return new PsrResponse(204);
             }
@@ -139,12 +155,12 @@ class WingsPackInstallerTest extends TestCase
     public function test_a_clean_install_pulls_checks_the_size_extracts_and_deletes(): void
     {
         $files = $this->files();
-        $files->pulledSize = 1234;
+        $files->pulledSize = self::BIG;
 
-        $warnings = $this->installer($files)->pullAndExtract($this->server(), self::URL, self::FILE, 1234);
+        $warnings = $this->installer($files)->pullAndExtract($this->server(), self::URL, self::FILE, self::BIG);
 
         $this->assertSame([], $warnings);
-        $this->assertSame(['list /', 'pull', 'list /', 'decompress ' . self::FILE, 'delete ' . self::FILE], $files->log);
+        $this->assertSame(['list /', 'pull', 'list /', 'decompress ' . self::FILE, 'delete ' . self::FILE, 'list /'], $files->log);
         $this->assertSame('/api/servers/00000000-0000-0000-0000-000000000001/files/pull', $files->pulls[0]['uri']);
         $this->assertSame(
             ['url' => self::URL, 'root' => '/', 'file_name' => self::FILE, 'use_header' => false, 'foreground' => true],
@@ -161,7 +177,7 @@ class WingsPackInstallerTest extends TestCase
 
         $this->installer($files)->pullAndExtract($this->server(), self::URL, self::FILE);
 
-        $this->assertSame(['list /', 'pull', 'decompress ' . self::FILE, 'delete ' . self::FILE], $files->log);
+        $this->assertSame(['list /', 'pull', 'decompress ' . self::FILE, 'delete ' . self::FILE, 'list /'], $files->log);
     }
 
     public function test_an_existing_file_of_the_same_name_is_left_alone_and_nothing_is_downloaded(): void
@@ -288,10 +304,10 @@ class WingsPackInstallerTest extends TestCase
     public function test_an_archive_that_cannot_be_deleted_gives_a_warning_not_an_error(): void
     {
         $files = $this->files();
-        $files->pulledSize = 10;
+        $files->pulledSize = self::BIG;
         $files->deleteError = self::wingsError(400, ['error' => 'This file is on the egg\'s denylist.']);
 
-        $warnings = $this->installer($files)->pullAndExtract($this->server(), self::URL, self::FILE, 10);
+        $warnings = $this->installer($files)->pullAndExtract($this->server(), self::URL, self::FILE, self::BIG);
 
         $this->assertSame([
             'The pack was installed, but the downloaded archive ServerPack-1.0.zip could not be removed from the server '
@@ -335,5 +351,136 @@ class WingsPackInstallerTest extends TestCase
         $this->expectException(InstallException::class);
         $this->expectExceptionMessage('Could not check whether the server is running: node is down');
         $this->installer($this->files(), $servers)->powerState($this->server());
+    }
+    // ---- packs that probably need extra setup (warnings only) --------------------------------------------------
+
+    private static function file(string $name, int $size = 100): array
+    {
+        return ['name' => $name, 'size' => $size, 'directory' => false];
+    }
+
+    private static function dir(string $name): array
+    {
+        return ['name' => $name, 'size' => 4096, 'directory' => true];
+    }
+
+    private static function smallWarning(string $size): string
+    {
+        return "This server pack is very small ($size), so it is probably only a starter that downloads the real server "
+            . 'files from other websites when the server first starts. The pack may need extra setup before it can '
+            . 'start: check its CurseForge page for server instructions.';
+    }
+
+    /** Install a pack of $size bytes whose archive extracts to $entries, and return the warnings. */
+    private function installPack(array $entries, int $size = self::BIG, ?object $files = null): array
+    {
+        $files ??= $this->files();
+        $files->pulledSize = $size;
+        $files->extracted = $entries;
+
+        return $this->installer($files)->pullAndExtract($this->server(), self::URL, self::FILE, $size);
+    }
+
+    public function test_a_manifest_without_a_start_script_gives_a_warning(): void
+    {
+        // The layout of Tensura Neo Otherworld's server pack (seen live on 2026-12-03).
+        $warnings = $this->installPack([self::dir('overrides'), self::dir('profileImage'), self::file('manifest.json', 25429), self::file('modlist.html', 26800)]);
+
+        $this->assertSame([self::MANIFEST_WARNING], $warnings);
+    }
+
+    public function test_a_manifest_with_a_start_script_is_fine(): void
+    {
+        foreach (['start.sh', 'ServerStart.SH', 'run.bat', 'startserver.cmd'] as $script) {
+            $this->assertSame([], $this->installPack([self::file('manifest.json'), self::file($script), self::dir('mods')]), $script);
+        }
+    }
+
+    public function test_a_normal_server_pack_without_a_manifest_gives_no_warning(): void
+    {
+        $this->assertSame([], $this->installPack([self::dir('mods'), self::dir('config'), self::file('forge-installer.jar', 7000000)]));
+    }
+
+    public function test_the_manifest_check_ignores_case_but_not_folders(): void
+    {
+        $this->assertSame([self::MANIFEST_WARNING], $this->installPack([self::file('Manifest.JSON')]));
+        $this->assertSame([], $this->installPack([self::dir('manifest.json')]), 'A folder named manifest.json is not a manifest.');
+        $this->assertSame(
+            [self::MANIFEST_WARNING],
+            $this->installPack([self::file('manifest.json'), self::dir('start.sh'), self::file('start.sh.txt'), self::file('readme.md')]),
+            'Only a file whose name ends in .sh, .bat or .cmd counts as a start script.'
+        );
+    }
+
+    public function test_a_start_script_already_in_the_root_counts_too(): void
+    {
+        // The check looks at the whole root after extraction, so a script the server already had also counts.
+        $files = $this->files();
+        $files->root = [self::file('start.sh')];
+
+        $this->assertSame([], $this->installPack([self::file('manifest.json')], self::BIG, $files));
+    }
+
+    public function test_a_very_small_pack_gives_a_warning(): void
+    {
+        // Craftoria's server pack was 7,806 bytes: a starter that downloads the server on first start.
+        $this->assertSame([self::smallWarning('7.6 KB')], $this->installPack([self::file('startserver.sh'), self::file('server-setup-config.yaml')], 7806));
+        $this->assertSame([self::smallWarning('812 bytes')], $this->installPack([self::file('start.sh')], 812));
+        $this->assertSame([self::smallWarning('1024.0 KB')], $this->installPack([self::file('start.sh')], WingsPackInstaller::SMALL_PACK_BYTES - 1));
+    }
+
+    public function test_the_size_threshold_is_one_mebibyte(): void
+    {
+        $this->assertSame(1048576, WingsPackInstaller::SMALL_PACK_BYTES);
+        $this->assertSame([], $this->installPack([self::file('start.sh')], WingsPackInstaller::SMALL_PACK_BYTES));
+    }
+
+    public function test_without_a_listed_size_there_is_no_size_warning(): void
+    {
+        $files = $this->files();
+        $files->pulledSize = 10;
+        $files->extracted = [self::file('start.sh')];
+
+        $this->assertSame([], $this->installer($files)->pullAndExtract($this->server(), self::URL, self::FILE));
+    }
+
+    public function test_all_warnings_together_and_the_install_still_succeeds(): void
+    {
+        $files = $this->files();
+        $files->deleteError = self::wingsError(400, ['error' => 'denied']);
+
+        $warnings = $this->installPack([self::file('manifest.json')], 5000, $files);
+
+        $this->assertCount(3, $warnings);
+        $this->assertSame(self::smallWarning('4.9 KB'), $warnings[0]);
+        $this->assertSame(self::MANIFEST_WARNING, $warnings[1]);
+        $this->assertStringContainsString('could not be removed from the server root (denied)', $warnings[2]);
+    }
+
+    public function test_a_root_that_cannot_be_listed_after_extraction_does_not_fail_the_install(): void
+    {
+        $files = $this->files();
+        $files->listErrorAfterExtract = self::wingsError(500, ['error' => 'busy']);
+
+        $warnings = $this->installPack([self::file('manifest.json')], 5000, $files);
+
+        $this->assertSame([self::smallWarning('4.9 KB')], $warnings, 'The size warning still comes; the manifest check is skipped.');
+        $this->assertSame('list /', end($files->log));
+    }
+
+    public function test_nothing_is_checked_when_the_install_fails(): void
+    {
+        $files = $this->files();
+        $files->decompressError = self::wingsError(400, ['error' => 'bad archive']);
+        $files->pulledSize = 5000;
+        $files->extracted = [self::file('manifest.json')];
+
+        try {
+            $this->installer($files)->pullAndExtract($this->server(), self::URL, self::FILE, 5000);
+            $this->fail('A failed extraction must throw.');
+        } catch (\Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\InstallException $e) {
+            $this->assertStringStartsWith('Extraction failed: ', $e->getMessage());
+        }
+        $this->assertSame(['list /', 'pull', 'list /', 'decompress ' . self::FILE], $files->log);
     }
 }
