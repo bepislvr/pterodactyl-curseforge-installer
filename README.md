@@ -78,7 +78,7 @@ includes CurseForge's `Retry-After` value; the extension never retries on its ow
 |---|---|---|
 | `/search` | `query` (optional, max 100), `index` (default 0), `page_size` (1-50, default 20) | `results[]` (`id`, `name`, `slug`, `summary`, `thumbnailUrl` (null unless https on forgecdn.net or curseforge.com), `downloadCount`, `hasServerPack`, `authors`, `projectUrl`, `distributionDisabled`), `index`, `pageSize`, `totalCount`, `hasMore`. Calls CurseForge `/v1/mods/search` with gameId 432, classId 4471, sorted by popularity. |
 | `/resolve` | `query` (ID, URL or slug) | `modpack` (`id`, `name`, `slug`, `authors`, `projectUrl`), `versions[]` that have a server pack, `filesChecked`, and `filesTruncated` (true when the pack has more files than the 250 checked). Refused when distribution is disabled. |
-| `/install` | `mod_id`, `server_pack_file_id` | `{status, file, warnings[]}` after Wings downloads and extracts the pack. Checks the distribution setting again first. `warnings` lists problems after a successful install (for example an archive that could not be removed). |
+| `/install` | `mod_id`, `server_pack_file_id` | `{status, file, warnings[]}` after Wings downloads and extracts the pack. Checks the distribution setting again first. `warnings` lists things to check after a successful install: a pack that may need extra setup before it can start (see Known limits), or an archive that could not be removed. |
 
 ## Verify on a dev panel
 
@@ -141,8 +141,11 @@ results' "server pack" badge misses a pack that has one.
 - Wings checks free disk space before extracting, then writes the files one by one. If extraction fails partway, the
   files written so far stay in the server root next to the archive; nothing is rolled back.
 - Some files CurseForge marks as server packs are not runnable as they are: some are in client manifest format
-  (`manifest.json` plus `overrides/`), and some are small bootstrappers that download the server on first start. The
-  extension installs them as they are and does not warn yet.
+  (`manifest.json` plus `overrides/`), and some are small starters that download the server from other websites on
+  first start. The extension installs them as they are and then shows a warning (never a block) that the pack may need
+  extra setup before it can start, when the server root has `manifest.json` but no start script (`.sh`, `.bat` or
+  `.cmd`), or when the archive is under 1 MiB. Both are guesses: the root check also sees files that were there
+  before the install, and a pack extracted into a subfolder is not looked into.
 - Each install keeps one PHP-FPM worker busy for the whole download and extraction (up to 15 minutes). PHP-FPM's
   default pool (`pm.max_children = 5` on Ubuntu/Debian) is shared with the rest of the panel, so the extension runs at
   most 2 installs at once on the whole panel; a third gets "try again shortly". Two running installs still take 2 of

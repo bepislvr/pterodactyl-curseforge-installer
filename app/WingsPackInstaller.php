@@ -21,6 +21,15 @@ class WingsPackInstaller
     /** Seconds the panel waits for Wings to finish a foreground download. */
     public const PULL_TIMEOUT = 600;
 
+    /**
+     * Server packs smaller than this (1 MiB) are warned about: a real server with its mods is far larger, so such a
+     * pack is almost always a starter that downloads the server files when the server first starts.
+     */
+    public const SMALL_PACK_BYTES = 1048576;
+
+    /** File endings that count as a start script in the server root. */
+    public const START_SCRIPT_EXTENSIONS = ['sh', 'bat', 'cmd'];
+
     public function __construct(private DaemonFileRepository $files, private DaemonServerRepository $servers)
     {
     }
@@ -129,20 +138,75 @@ class WingsPackInstaller
 
         // The archive is no longer needed and would otherwise use the server's disk quota (often hundreds of MB).
         // On a failed extraction it is kept so the user can inspect or extract it by hand.
+        $cleanup = [];
         try {
             $repo->deleteFiles('/', [$fileName]);
         } catch (DaemonConnectionException $e) {
             // The pack is installed; a leftover archive is not worth failing the install for, but the user should
             // know it is there. Wings 1.13.6+ refuses deletes of names on the egg's file denylist, for example.
-            return [sprintf(
+            $cleanup[] = sprintf(
                 'The pack was installed, but the downloaded archive %s could not be removed from the server root (%s). ' .
                 'Delete it in the Files tab.',
                 $fileName,
                 $this->daemonMessage($e)
-            )];
+            );
         }
 
-        return [];
+        return [...$this->setupWarnings($repo, $expectedSize), ...$cleanup];
+    }
+
+    /**
+     * Warnings, never errors, for packs that will probably not start as they are: a very small archive (a starter
+     * that downloads the server later), or a server root with manifest.json and no start script (CurseForge's
+     * client format). Both are guesses from what is visible after extraction, so they only inform the user.
+     *
+     * @param int|null $size the archive's size as CurseForge lists it (checked against the download before this)
+     *
+     * @return list<string>
+     */
+    private function setupWarnings(DaemonFileRepository $repo, ?int $size): array
+    {
+        $warnings = [];
+        if ($size !== null && $size < self::SMALL_PACK_BYTES) {
+            $warnings[] = sprintf(
+                'This server pack is very small (%s), so it is probably only a starter that downloads the real server ' .
+                'files from other websites when the server first starts. The pack may need extra setup before it can ' .
+                'start: check its CurseForge page for server instructions.',
+                self::humanSize($size)
+            );
+        }
+
+        // Best effort: if the root cannot be listed now, the install has still succeeded.
+        try {
+            $entries = $repo->getDirectory('/');
+        } catch (DaemonConnectionException $e) {
+            return $warnings;
+        }
+
+        $hasManifest = false;
+        $hasStartScript = false;
+        foreach (is_array($entries) ? $entries : [] as $entry) {
+            if (!is_array($entry) || !is_string($entry['name'] ?? null) || ($entry['directory'] ?? false)) {
+                continue;
+            }
+            $name = strtolower($entry['name']);
+            $hasManifest = $hasManifest || $name === 'manifest.json';
+            $hasStartScript = $hasStartScript
+                || in_array(pathinfo($name, PATHINFO_EXTENSION), self::START_SCRIPT_EXTENSIONS, true);
+        }
+        if ($hasManifest && !$hasStartScript) {
+            $warnings[] = 'The server root has a manifest.json file but no start script (.sh, .bat or .cmd). The pack may ' .
+                'be in CurseForge\'s client format and may need extra setup before it can start, such as installing the ' .
+                'mod loader and the mods it lists. Check its CurseForge page for server instructions.';
+        }
+
+        return $warnings;
+    }
+
+    /** "812 bytes", "7.6 KB" (below 1 MiB only; larger packs get no size warning). */
+    private static function humanSize(int $bytes): string
+    {
+        return $bytes < 1024 ? sprintf('%d bytes', $bytes) : sprintf('%.1f KB', $bytes / 1024);
     }
 
     /** The server root's directory entry with exactly this name, or null. */

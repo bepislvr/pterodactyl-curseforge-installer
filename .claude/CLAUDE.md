@@ -335,6 +335,7 @@ Known limitations / follow-ups:
 - a) Some files marked `isServerPack` are not runnable as is. Tensura is in manifest format; Craftoria is a 7.8 KB
   bootstrapper that downloads the server from GitHub on first run. Possible follow-up: show a warning when the extracted
   root has `manifest.json` and no server start script, or when the server pack is under ~1 MB. Not for this PR.
+  Implemented in PR 5 (see "Unrunnable-pack warning").
 - b) Measured ~3.5 MB/s from the CDN on this VM, so packs over ~1 GB exceed nginx's 300 s and the UI shows "may still be
   running". This puts a number on the existing timeout limitation (see roadmap item 3, polling Wings).
 - c) The extension downloads the server pack only from CurseForge's CDN, but bootstrap packs (Craftoria) download
@@ -494,6 +495,42 @@ Live migration on the test panel (RAN 2026-12-03, branch built on panel 1.15.3, 
   and `bootstrap/cache`, 0 files under `/var/lib/mysql` (data, undo and redo files), 0 Redis keys. Proxmox snapshots
   taken before the migration still hold the plaintext key (INFERRED).
 
+## Unrunnable-pack warning (2026-12-04, PR 5 of the audit plan)
+
+What changed (`WingsPackInstaller::setupWarnings()`, called after a successful extraction and archive delete):
+- Size: when CurseForge's `fileLength` (already checked against the download) is below `SMALL_PACK_BYTES` = 1 MiB
+  (1,048,576 bytes), warn: "This server pack is very small (7.6 KB), so it is probably only a starter that downloads
+  the real server files from other websites when the server first starts. The pack may need extra setup before it can
+  start: check its CurseForge page for server instructions." No `fileLength`: no size warning.
+- Manifest: one more `list /` after the delete. A file (not a folder) named `manifest.json` (any case) and no file
+  ending in `.sh`, `.bat` or `.cmd` gives: "The server root has a manifest.json file but no start script (.sh, .bat or
+  .cmd). The pack may be in CurseForge's client format and may need extra setup before it can start, such as
+  installing the mod loader and the mods it lists. Check its CurseForge page for server instructions."
+- Warnings only: the install always succeeds. If the listing fails, the manifest check is skipped silently. Order in
+  `warnings[]`: size, manifest, then the delete-failure warning. The page already shows `warnings[]` in yellow.
+- Limits (by design): the root check sees files that were in the root before the install (an old start script hides
+  the warning), and a pack extracted into a subfolder is not looked into. Wings calls per install: +1 listing.
+
+Tests (RAN): 319 tests. `WingsPackInstallerTest` +11 (Tensura's real layout warns; manifest with `start.sh`,
+`ServerStart.SH`, `run.bat` or `startserver.cmd` does not; no manifest; case-insensitive name; folders and `start.sh.txt`
+do not count; a script already in the root counts; Craftoria's 7,806 bytes, 812 bytes and 1 MiB - 1 warn with "7.6 KB",
+"812 bytes", "1024.0 KB"; exactly 1 MiB does not; no `fileLength`; all three warnings together; a failed listing after
+extraction; nothing checked when extraction fails). The fake Wings now adds `extracted` entries on decompress. Three
+existing tests moved from tiny sizes to a real pack size. Nine deliberate breakages (off-by-one threshold, 1,000,000
+instead of 1 MiB, no size warning, no manifest warning, scripts never recognised, case-sensitive names, folders counted,
+listing failure failing the install, delete warning dropped) are each caught.
+
+Live check on Wings (RAN 2026-12-04, panel 1.15.3, Wings 1.13.6, branch built; fresh temp server with the usual setup,
+root emptied between packs, server and allocation deleted after; before/after panel snapshot identical, Forge Modpack
+`offline`, still 1 settings row):
+| Pack | Result | CurseForge calls |
+|---|---|---|
+| Tensura Neo Otherworld (1478248, file 9651898), 184,729,659 bytes | 200 in 37.7 s; exactly one warning, the manifest one; root `overrides/`, `profileImage/`, `manifest.json`, `modlist.html` | 2 |
+| Craftoria (1039252, file 8874371, Craftoria-Server-1.37.0.zip), 7,806 bytes | 200 in 0.7 s; exactly one warning, the size one ("7.6 KB"); root `README.md`, `server-icon.png`, `server-setup-config.yaml`, `startserver.bat`, `startserver.sh` (so no manifest warning) | 2 |
+CurseForge API calls in total: 4 (RAN, counted per response); CDN HEAD requests: 4 (same `edge` 302 -> `mediafilez`
+200 chain). Plus 2 for the post-merge ID check of PR #11. A normal runnable pack (no warning) was not re-run live;
+that case is covered by unit tests only.
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
 **Remaining work for Claude/code is tracked in `.github/TODO.md`** (status, size, planned PR, link back here). This
@@ -512,14 +549,15 @@ Planned PRs, in this order, one at a time (each waits for the owner's merge):
    a real export: no test folder and no root script in the package. Implemented on branch `export-hook-removal`, with
    `CLAUDE.md` moved to `.claude/CLAUDE.md` so it no longer ships either (see "Exports leave out dev-only files").
    Merged as PR #10 (2026-12-03), with the owner's go-ahead.
-4. Key encryption (review #12). The key is stored by Blueprint's `dbSet()` as PHP `serialize()`d plaintext in
+4. Key encryption (review #12). Merged as PR #11 (7303c53, 2026-12-04); after the merge the panel built from main
+   still passed the ID check with the encrypted key (RAN, 2 calls). The key is stored by Blueprint's `dbSet()` as PHP `serialize()`d plaintext in
    `settings` (RAN: the stored value contains the key verbatim). Use Laravel `Crypt` on save and decrypt on read, keep
    reading old plaintext values, and treat a `DecryptException` as "no key, re-enter". "Remove the saved key" must still
    delete the row. Add tests for migrating a plaintext key. Before merging, show on the test panel that the saved key
-   still works after migration (the ID check passes; the key is never printed). Implemented on branch `key-encryption`
-   (see "Key encryption" below). Pending merge.
+   still works after migration (the ID check passes; the key is never printed). See "Key encryption" above.
 5. Unrunnable-pack warning (follow-up a): warn, never block, when the root has `manifest.json` and no start script, or
-   the archive is under about 1 MB.
+   the archive is under about 1 MB. Implemented on branch `unrunnable-pack-warning` (see "Unrunnable-pack warning").
+   Pending merge.
 
 Not yet verified (tests, no code; deferred by the owner):
 - A real pack through the browser, nginx and PHP-FPM (the live run called the controller in-process), and a server
