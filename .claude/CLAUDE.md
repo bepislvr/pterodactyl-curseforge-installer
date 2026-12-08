@@ -788,10 +788,23 @@ form selected `java_25` while its hint proposed `java_21`, because `lookup()` ca
 `loadOptions()` rebuilt the image list. Stopped before creating servers; fixed in the view (order swapped) with a
 source-order test that fails on the old view (RAN). Needs a rebuild before the creations.
 
-Not yet done (before the live check): `blueprint -build` and `tsc` on the test panel, whether mediafilez.forgecdn.net answers Range requests,
-and the live check (egg import, SkyFactory 4 and Craftoria through the browser, cleanup). All wait for the owner's
-go-ahead. INFERRED expectations for the live check: SkyFactory 4 (1.12.2) proposes Java 8 and `ServerStart.sh`;
-Craftoria (1.21.1) proposes Java 21, needs the bootstrap confirmation, and `startserver.sh`.
+Live check, second part (RAN 2026-12-08, rebuilt with a24a7de: `blueprint -build` passed, `tsc` only the 2 stock
+errors; the browser script refused to press Create unless the selected image and the hint both named the expected one):
+| Server (ID, allocation) | Form before Create | Database after | Times |
+|---|---|---|---|
+| P3 SkyFactory (10, allocation 2 = 25565) | `java_8` selected, hint `java_8` | image `java_8`, `START_SCRIPT=ServerStart.sh`, egg 15, our description, `external_id` null | 202 in 1.0 s; egg install wait about 58 s; download about 46 s; done at 109 s; no warnings |
+| P3 Craftoria (11, allocation 10 = 25566) | `java_21` selected, hint `java_21`; first Create 422 with the starter text and the box shown, second (box ticked) 202 | image `java_21`, `START_SCRIPT=startserver.sh` | 202 in 0.6 s; egg install wait about 64 s; done at 72 s; one warning (small pack) |
+Both `offline` afterwards (client API `resources`), never started; no EULA touched. Redis afterwards: only the two
+`modpackinstaller:create:<runId>` run states (locks released). Every admin endpoint answered `no-store, private`.
+Server page of P3 SkyFactory (modpack egg, Java 8), lookups only, 0 install requests: Craftoria showed exactly "This pack
+is for Minecraft 1.21.1, which usually runs on Java 21, but this server's image uses Java 8. The pack may not start;
+an administrator may need to change the server's Docker image." (no loader warning: the modpack egg runs any loader);
+SkyFactory 4 showed none. CurseForge API calls (INFERRED from the code): SkyFactory 4 creation 4, Craftoria creation 7
+(lookup 3, two create attempts 2 each), the two server-page lookups 5; 16 in this part, 20 with the Tensura part,
+28 with part B. Cleanup pending the owner's go-ahead.
+
+Not yet done: cleanup (allocation 10, egg 15, the `modpackinstaller::egg_id` row, servers 10 and 11), push and PR.
+The Range question is settled (part B: mediafilez.forgecdn.net answers 206 with Content-Range).
 
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
