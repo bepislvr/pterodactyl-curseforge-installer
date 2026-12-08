@@ -815,6 +815,55 @@ Merged as PR #19 (squash, 3e0b33f, 2026-12-08). After the merge (RAN): main's tr
 deleted locally and on GitHub.
 The Range question is settled (part B: mediafilez.forgecdn.net answers 206 with Content-Range).
 
+## Selected-pack card (2026-12-08, item 18, branch selected-pack-card)
+
+Owner's item A of the create-form to-dos (`.github/TODO.md` item 18). Only `admin/view.blade.php` changed; no backend change
+(READ: `/admin/resolve` already returns `modpack.{id,name,authors,projectUrl}` and per version `minecraft`, `loaders`).
+
+What changed:
+- After a lookup the pack is shown as a "Selected pack" card (`#mpi-selected`, inside `#mpi-form`): name, "by" authors
+  ("Author not listed" when empty), Minecraft version and loader of the selected version ("not found" / "not named by
+  the pack" when missing), a "CurseForge page" link only for `https://(www.)curseforge.com/...`, and "Change pack".
+  All values set with `textContent`.
+- While a pack is selected the search (`#mpi-search-block`: box, buttons, results) is emptied and hidden. "Change pack"
+  (`changePack()`) clears the selection, shows an empty search and focuses it. A failed lookup also clears the selection.
+- `create()` refuses, with "Select a pack first: search, then pick one from the list." and no request, unless a pack
+  is selected, no lookup is running, the search is hidden and its box is empty. It always sends `state.pack.id`.
+- One lookup at a time (`state.busy`); search results that arrive after a pick are dropped. When a run ends (done,
+  failed or unknown) the form goes back to an empty search; the delete box is unchanged.
+
+Tests (RAN): 474 PHPUnit tests (+3 in `ModpackEggTest`: no card without the egg; the card's elements, with the card
+inside the form and the search outside it; the script's guard lines). New dev-only browser test `.tests/browser/`
+(`playwright-core` 1.56.1 pinned, Node's `node:test`): PHPUnit renders the real view (`MPI_DUMP_VIEW=1` writes
+`.tests/browser/out/admin.html`, gitignored), headless Chromium loads it and every request is faked (unknown requests
+and page errors fail the test). 9 cases: nothing requested on load; card after a pick with search hidden and empty;
+card follows the version; Change pack (empty, focused search; Create sends nothing; searching again works); lookup by
+ID with a non-https link hidden; failed lookup; second click during a lookup ignored; Create refuses with search text or
+an open search and otherwise sends the card's pack; search hidden during a run and back empty after it. HTML in names
+and authors renders as text. Run: `npm ci --prefix .tests/browser && npm test --prefix .tests/browser` (about 6 s).
+Six deliberate breakages (search not hidden, box not cleared, create guard removed, Change pack keeping the pack, card
+not following the version, no busy flag) each fail it; Change pack keeping the pack only after adding "searching again
+works" (with the pack kept, `search()` returns early). First run hung: a locator never matched and Playwright's 30 s
+default wait outlived the test; now 5 s per step and `--test-timeout=60000`.
+
+Live check (RAN 2026-12-08, owner's go-ahead): panel state before: no servers, egg 16 "Modpack server pack" and the
+`modpackinstaller::egg_id` row present (imported after the item 16 cleanup, not by this session), allocation 2 free.
+`.blueprint/dev` backed up to `/var/www/pterodactyl/.blueprint/dev.bak-20261208-item18`, replaced by `git archive afcaf99`
+(83 files, identical), `blueprint -build` passed (only the no-icon warning), `tsc` only the 2 stock errors, `.env` still
+640. Headless Chromium as the admin, `/create` and `/runs` blocked at the browser as a safety net (never hit):
+| Check | Result |
+|---|---|
+| Page load | 0 extension requests; title "Pterodactyl - Modpack Installer" |
+| Search "SkyFactory 4", pick it | card "SkyFactory 4", "by darkosto, Blargerist, Firstnecron", 1.12.2, "not named by the pack", CurseForge link; search block and box hidden, box empty, results empty; version 4.2.4, image java_8 |
+| Oldest of 12 versions (4.0.1) | card still 1.12.2 / not named (same for all its versions, so "card follows the version" is shown by the browser test only) |
+| Change pack | form hidden, search shown, box empty and focused, card emptied, Create hidden |
+| Type "Craftoria" (no search), press Create (scripted click) | 0 requests, 0 dialogs, red "Select a pack first: search, then pick one from the list." |
+| Look up 1039252 | card "Craftoria", "by TeamAOE", 1.21.1, NeoForge; version 1.37.0, image java_21; search hidden and empty |
+Extension requests: search 1, resolve 2, options 2, all 200 with `no-store`; no console errors. CurseForge API calls
+(INFERRED from the code): search 1, SkyFactory 4 lookup 2, Craftoria lookup 3 (73 files), 6 in total. No server was
+created. Snapshot (`state3.php`: P3 servers, the modpack egg, allocations, extension settings and cache keys) before
+and after: identical (`diff` empty, same md5). The backup is kept until the merge.
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
 **Remaining work for Claude/code is tracked in `.github/TODO.md`** (status, size, planned PR, link back here). This
