@@ -23,7 +23,7 @@
 <form action="{{ $root }}" method="POST">
   <div class="box box-primary">
     <div class="box-header with-border">
-      <h3 class="box-title">CurseForge Modpack Installer</h3>
+      <h3 class="box-title">Modpack Installer</h3>
     </div>
     <div class="box-body">
       <div class="form-group">
@@ -40,6 +40,11 @@
           Apply for your own key with CurseForge (see the README, "Terms and compliance"). A key is personal:
           do not share it or reuse someone else's. It is stored in the panel database, encrypted with the panel's
           APP_KEY, only used server-side and never shown again.
+        </p>
+        <p class="text-muted small">
+          <strong>Before uninstalling this extension, remove the saved key here.</strong> Uninstalling does not delete
+          it from the panel database, and the CurseForge API terms require deleting all copies of the key when you
+          stop using the API.
         </p>
       </div>
       @if ($hasKey)

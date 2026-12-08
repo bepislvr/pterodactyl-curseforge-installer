@@ -21,7 +21,9 @@ Done: unrunnable-pack warning (item 4), merged as [#12](https://github.com/bepis
 
 Done: item 10, checked 2026-12-08. The weekly report of 2026-12-07 on issue [#4](https://github.com/bepislvr/pterodactyl-curseforge-installer/issues/4) records the live ID confirmation of 2026-12-03. Its Low findings 3-6 and the Wings minimum (now 1.13.0+) are handled in the weekly-report follow-ups PR ([details](../.claude/CLAUDE.md#weekly-report-follow-ups-2026-12-08)).
 
-All planned PRs are merged.
+In review: key-removal note, `.env` permission note and rename to "Modpack Installer" (branch `key-removal-and-rename`, [details](../.claude/CLAUDE.md#key-removal-note-and-rename-2026-12-08-branch-key-removal-and-rename)).
+
+All other planned PRs are merged.
 
 ## Verification still to do (tests only, no code)
 

@@ -1,5 +1,5 @@
 info:
-  name: "CurseForge Modpack Installer"
+  name: "Modpack Installer"
   identifier: "modpackinstaller"
   description: "Install CurseForge modpack server packs onto a Minecraft server from the server page."
   # No flags. Dev-only files live in top-level dot folders (.tests/, .claude/, .github/), which `blueprint -export`

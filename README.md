@@ -1,8 +1,9 @@
-# CurseForge Modpack Installer (Pterodactyl / Blueprint extension)
+# Modpack Installer (Pterodactyl / Blueprint extension)
 
-Adds a "Modpack Installer" page to each server in Pterodactyl. A user searches for a Minecraft modpack (or pastes a
-CurseForge modpack URL, slug or project ID), picks a version, and the extension has the server's own node (Wings)
-download the modpack's official **server pack** from CurseForge onto that server and extract it.
+Installs Minecraft modpack server packs from CurseForge, using the CurseForge API. Adds a "Modpack Installer" page to
+each server in Pterodactyl. A user searches for a Minecraft modpack (or pastes a CurseForge modpack URL, slug or
+project ID), picks a version, and the extension has the server's own node (Wings) download the modpack's official
+**server pack** from CurseForge onto that server and extract it.
 It downloads the server pack only from CurseForge's CDN. Some server packs (bootstrap types, such as Craftoria's) download further files from other hosts when the server is first started; the extension does not control that.
 
 This extension is an independent project. It is **not affiliated with, endorsed by or sponsored by CurseForge or
@@ -61,11 +62,28 @@ memory; fixed in 1.13.0). Tested with Wings 1.13.6.
 
 1. Install Blueprint on your panel and enable developer mode.
 2. Copy this repo into the panel's Blueprint dev folder (`.blueprint/dev`), then run `blueprint -build`.
-3. Open Admin > Extensions > CurseForge Modpack Installer and enter **your own** CurseForge API key (apply for one
+3. Open Admin > Extensions > Modpack Installer and enter **your own** CurseForge API key (apply for one
    with CurseForge; do not use someone else's). Saving checks the hardcoded game ID (432, Minecraft) and class ID
    (4471, Modpacks) against CurseForge and shows the result; a warning does not stop the key from being saved.
    The same page can remove the saved key.
 4. Open a server and use the "Modpack Installer" page.
+
+## Uninstalling
+
+**Press "Remove the saved key" on the admin page (Admin > Extensions > Modpack Installer) before you remove the
+extension.** Blueprint's `blueprint -remove modpackinstaller` deletes the extension's files, but not its rows in the
+panel's `settings` table, so the encrypted CurseForge API key would stay in the database. The CurseForge API terms
+require you to "promptly delete or destroy all copies of any API Key" when your access ends.
+
+To check that the key is gone, query the panel database (the database is named `panel` in Pterodactyl's install
+guide; use yours):
+
+```bash
+mysql -u root -p panel -e "SELECT \`key\` FROM settings WHERE \`key\` LIKE 'modpackinstaller::%';"
+```
+
+It should print nothing. If it still lists `modpackinstaller::api_key` after the extension is gone, delete that row.
+Database backups and VM snapshots taken while a key was saved still contain it (encrypted); delete those too.
 
 ## API (all under `/api/client/extensions/modpackinstaller/servers/{server}`)
 
@@ -100,7 +118,7 @@ Suggested steps (Blueprint Docker dev setup: https://blueprint.zip/guides/dev/do
 mkdir -p .blueprint/dev
 cp -r /path/to/pterodactyl-curseforge-installer/. .blueprint/dev/   # conf.yml must be at the top of dev/
 blueprint -build                                                     # watch for errors in routes.ts and PHP
-# Admin > Extensions > CurseForge Modpack Installer: save an API key
+# Admin > Extensions > Modpack Installer: save an API key
 # Open a server: /server/<id>/modpack-installer
 php artisan route:list | grep modpackinstaller                       # expect search, resolve, install
 ```
@@ -172,6 +190,9 @@ What the extension does:
   the panel's `APP_KEY` (Laravel's encrypter). Anyone with both the database and the panel's `.env` can still decrypt
   it, so protect both and their backups. If `APP_KEY` changes, the admin page asks for the key again. A key saved by
   an older version (plain text) is encrypted the first time it is used or the admin page is opened.
+- Because the key is encrypted with the panel's `APP_KEY`, the panel's `.env` must not be readable by other local
+  users. Make it readable only by its owner and group, for example `chmod 640 /var/www/pterodactyl/.env`, owned by
+  the web server user that Pterodactyl's install guide uses for the panel files (`www-data`, `nginx` or `apache`).
 - Uses one key per installation. No key ships with this extension. A key is personal: the terms say it "may not be
   shared with any third party".
 - Honours authors' distribution settings. If a project has third-party distribution switched off

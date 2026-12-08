@@ -252,7 +252,7 @@ Sources, fetched as raw pages with curl and read in full on 2026-11-14 (READ; qu
 | 11 | T 3.1: shall not use the API "in order build any product or service that competes, directly or indirectly, with CF, CurseForge for Studios, or the Platform"; T 1: an External App must provide "substantial functionality above and beyond the functionality and materials provided through the Platform API" | the project as a whole | **Unclear: CurseForge's judgement** | Not something code can settle. |
 | 12 | T 3.1: "All Platform APIs and SDKs must be used in accordance with applicable documentation." | `CurseForgeClient.php` | Compliant as far as READ | Endpoints, parameters and the 50 / 10,000 paging limits match docs.curseforge.com. |
 | 13 | T 3.2(d): no External App shall "include, or transmit any virus, worm, adware, malware, or other malicious software" | install flow | Unclear | The extension passes on files CurseForge hosts and does not scan them; it does not verify hashes (Wings has no checksum endpoint). |
-| 14 | T 12 (Relationship of Parties): neither party "shall hold itself out as an agent, legal representative, partner, subsidiary, joint venturer, servant or employee of the other"; T 11: Overwolf may reference the Developer and the app | README, admin view, page footer, `conf.yml` name | Compliant after fix; name is the user's decision | Added a non-affiliation line to the README, the admin page and the page footer. No logos are used. The extension's name starts with "CurseForge": the user decides whether to rename. |
+| 14 | T 12 (Relationship of Parties): neither party "shall hold itself out as an agent, legal representative, partner, subsidiary, joint venturer, servant or employee of the other"; T 11: Overwolf may reference the Developer and the app | README, admin view, page footer, `conf.yml` name | Compliant after fix | Added a non-affiliation line to the README, the admin page and the page footer. No logos are used. Renamed from "CurseForge Modpack Installer" to "Modpack Installer" on 2026-12-08 (owner's decision; identifier `modpackinstaller` unchanged), see "Key removal note and rename". |
 | 15 | T 4(b): "all information provided to Overwolf by Developer is accurate and correct, and will be promptly updated" | README, the submitted application | Needs the user | README corrected (it contradicted itself about Wings testing, and suggested checking the terms without saying what they require). The application text was not available to compare with the code. |
 
 Changes made in this pass (all RAN through PHPUnit with faked HTTP unless marked):
@@ -277,7 +277,7 @@ Open items that code cannot settle:
 2. Is one key per panel installation, applied for by each administrator, the model CurseForge expects, given T 2.2? (CurseForge)
 3. Quota: what volume is acceptable (T 2.3)? (CurseForge)
 4. Does CurseForge see this as competing or as lacking "substantial functionality" (row 11)? (CurseForge)
-5. Extension name beginning with "CurseForge" (user).
+5. Extension name beginning with "CurseForge" (user). **Decided 2026-12-08: renamed to "Modpack Installer".**
 6. Whether a missing `downloadUrl` should stay a hard refusal; removing the `/download-url` attempt is the cautious
    reading and may refuse packs that the API would have served (user, after real-key testing). **Decided 2026-12-03:
    it stays a hard refusal** (see "Decided 2026-12-03" under "Open items").
@@ -313,6 +313,29 @@ Fixed Wings versions per the GitHub advisories:
   gives the vulnerable range as "< 1.12.2" but the patched version as 1.12.3.
 Owner decided 2026-12-08: the README requires Wings 1.13.0+. None of these is in the extension's own code path; tested
 versions are 1.13.5 and 1.13.6 only.
+
+## Key removal note and rename (2026-12-08, branch key-removal-and-rename)
+
+- Uninstalling leaves the settings rows. READ (`scripts/commands/extensions/remove.sh`, beta-2026-08 on the test
+  panel): `blueprint -remove` deletes the extension's files, views, routes and `private/` folder, and touches no
+  database rows; `database.migrations` is read from the stored `conf.yml` but never used during removal. So
+  `modpackinstaller::api_key` stays in `settings`. README "Uninstalling" and a note on the admin page now say to press
+  "Remove the saved key" first (terms T 9).
+- Removal hook that exists (READ): if `.blueprint/extensions/<id>/private/remove.sh` exists (the extension's
+  `data.directory` is copied to `private/`), `remove.sh` runs it with `su "$WEBUSER"` (www-data on the test panel,
+  `.blueprintrc`), **not as root**; there is no escalation flag for removal (install.sh has
+  `developerEscalateInstallScript` for `install.sh` only; `update.sh` also runs as the web user). Such a hook could
+  delete the rows by booting the panel's PHP as www-data. Not added: the owner decides (it reintroduces a shipped
+  shell script and `data.directory`). `blueprint -upgrade` deletes `.blueprint/extensions/*` without running any
+  removal hook (READ: no `remove.sh` reference in `scripts/commands/advanced/upgrade.sh`).
+- No test was added for the note: it would only test wording.
+- `.env` (RAN): `www-data www-data 644` on the test panel. Pterodactyl's install guide (READ,
+  pterodactyl/documentation `content/docs/v1/panel/getting-started.mdx`) creates it with `cp .env.example .env` and
+  runs `chown -R www-data:www-data /var/www/pterodactyl/*`, which skips dotfiles, and sets no mode. README now asks
+  for `chmod 640`, owned by the web server user.
+- Rename: `conf.yml` `name`, admin heading and README title are "Modpack Installer". The server page title was
+  already "Modpack Installer". Identifier, routes, classes, settings keys and the repository name are unchanged.
+  Remaining "CurseForge" mentions are about the API, links, credits and the non-affiliation line.
 
 ## Weekly report follow-ups (2026-12-08)
 
