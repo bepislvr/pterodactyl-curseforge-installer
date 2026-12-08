@@ -732,6 +732,85 @@ Live check through Chromium (Playwright headless shell) + nginx + PHP-FPM (RAN 2
 - Not shown live: a pack over 300 s (skipped by the owner), the 30 min deadline, lost contact and a dead PHP worker
   (unit tests only).
 
+## Server creation (2026-12-08, branch server-creation)
+
+Item 16 / Part 3, with the owner's decisions from the Part 3 prompt. Design and details: `.github/SERVER-CREATION-PLAN.md`,
+"Decisions taken in item 16".
+
+What changed:
+- Admin page: an "Import egg" card (Blueprint admin POST route, the only import path) and a "Create a server from a
+  modpack" form (vanilla JS, values inserted with `textContent`). JSON endpoints in `routers/web.php` (Blueprint's web
+  router has no auth: one group with `auth`, `auth.session`, 2FA, `AdminAuthenticate`, plus a `root_admin` check in
+  `AdminCreateController`).
+- `ServerCreationRun`: all refusals before creation (allocation on the node and free, manifest format from the zip
+  directory read by Range requests, bootstrap confirmation, no server pack, distribution disabled, cap), then
+  `ServerCreationService`, 202 with a run ID; after the response: wait for the egg install (15 min), power state, the
+  Part 2 install, start script detection (`StartScriptDetector`; one = set via `StartupModificationService` at admin
+  level, none/several = left empty with a message). Rule (READ, owner-approved 2026-12-08): candidates are root files
+  (not folders) whose name, ignoring case, is in `StartScriptDetector::NAMES` (startserver, serverstart, start,
+  start-server, start_server, server-start, server_start, launch, launchserver, launch-server, run, runserver,
+  run-server, each `.sh`) and match the egg variable's pattern (lower-case `.sh`). Helpers (Install.sh, settings.sh,
+  install_java.sh, ...) are not in the list, so they never count. Exactly one candidate is set; zero or two or more
+  leave the variable empty. Real layouts from part B (SkyFactory 4 -> ServerStart.sh, Prominence II -> start.sh,
+  Craftoria -> startserver.sh, Tensura -> none) and two-known-names cases are in `PackChecksTest`; the run's
+  none/several message in `ServerCreationTest`. `test_the_list_of_start_names_is_exactly_this` pins the list. Never starts the server, never touches the EULA. A failed run keeps
+  the server; `deleteServer()` needs a failed run and the typed name.
+- Range read failure (owner, 2026-12-08): only a manifest confirmed by the Range read refuses. Any other failure
+  creates the server with `contentsChecked: false` and a note on the form; after the install, a root `manifest.json`
+  without a start script fails the run (deletable, start script untouched). ZIP64 (READ + tests): the reader follows the
+  ZIP64 locator and end record when the classic end record holds 0xFFFF / 0xFFFFFFFF; more than 100,000 entries or a
+  directory over 4 MiB, a ZIP64 marker without its records, or a garbled end record throw, so they take the "could not
+  be checked" path. The end record is the last signature whose comment length reaches the file's end.
+- Egg `app/eggs/modpack-server.json` ("Modpack server pack", 6 yolks images, `bash ./{{START_SCRIPT}}`; install
+  container `ghcr.io/pterodactyl/installers:alpine`, the same as the stock Minecraft eggs).
+- Server page: `/resolve` versions gain `fitWarnings[]` (loader vs egg name, Minecraft version vs Java image), shown
+  under the version select; never blocks, never stored.
+- Shared cap: creation takes the same 2 panel-wide slots as server-page installs.
+
+Tests (RAN): 468 tests, 4178 assertions after the Range change (460 before it). New: `ServerCreationTest` (32), `AdminRoutesTest` (7), `ModpackEggTest` (8),
+`PackChecksTest` (23), `ZipListingTest` (14, real zips and hand-made ZIP64 through a fake Range-capable CDN), `FitWarningsTest` (3),
+`TermsComplianceTest` +4 (server data, run state, status answer and refusals hold no canary; detector self-test).
+Test doubles: `FakePanel`, `FakeZipListing`, middleware stubs. 31 deliberate breakages (allocation checks, pack-type
+rules, server name/description from the pack, install_failed, deadline, automatic delete, delete without name or for a
+good run, scrub, locks, two start scripts, skip_scripts, image list, route middleware, a route outside the group,
+controller guard, egg import on page load / duplicate / for non-root, extra run field, stale detection, fit warning,
+Java table, 200 instead of 206, zip host check, scripts in folders, user-editable variable, unshared cap) are each
+caught; the 200-instead-of-206 one only after adding a test with a bogus Content-Range. Eight more for the Range change
+(unchecked pack refused again, no after-install manifest check, such a run not deletable, folders read as files,
+`contentsChecked` always true, ZIP64 ignored, no entry cap, no comment-length check) are each caught, the last two only
+after a folder-named-`start.sh` test and a hand-built comment (libzip refuses a comment holding the signature).
+
+Live check, first part (RAN 2026-12-08, build b6c8774): before snapshot (node 2, 14 eggs, 0 servers, allocation 2 =
+25565 only, 1 settings row); allocation 10 (25566) created; "Import egg" made egg 15 in the Minecraft nest (alert
+shown, button became "Update egg"); Tensura Neo Otherworld refused with 422 "client format ... No server was created."
+after 0.9 s, and afterwards no P3 server, allocations 2 and 10 free, no `modpackinstaller:*` key in Redis. Found: the
+form selected `java_25` while its hint proposed `java_21`, because `lookup()` called `versionChanged()` before
+`loadOptions()` rebuilt the image list. Stopped before creating servers; fixed in the view (order swapped) with a
+source-order test that fails on the old view (RAN). Needs a rebuild before the creations.
+
+Live check, second part (RAN 2026-12-08, rebuilt with a24a7de: `blueprint -build` passed, `tsc` only the 2 stock
+errors; the browser script refused to press Create unless the selected image and the hint both named the expected one):
+| Server (ID, allocation) | Form before Create | Database after | Times |
+|---|---|---|---|
+| P3 SkyFactory (10, allocation 2 = 25565) | `java_8` selected, hint `java_8` | image `java_8`, `START_SCRIPT=ServerStart.sh`, egg 15, our description, `external_id` null | 202 in 1.0 s; egg install wait about 58 s; download about 46 s; done at 109 s; no warnings |
+| P3 Craftoria (11, allocation 10 = 25566) | `java_21` selected, hint `java_21`; first Create 422 with the starter text and the box shown, second (box ticked) 202 | image `java_21`, `START_SCRIPT=startserver.sh` | 202 in 0.6 s; egg install wait about 64 s; done at 72 s; one warning (small pack) |
+Both `offline` afterwards (client API `resources`), never started; no EULA touched. Redis afterwards: only the two
+`modpackinstaller:create:<runId>` run states (locks released). Every admin endpoint answered `no-store, private`.
+Server page of P3 SkyFactory (modpack egg, Java 8), lookups only, 0 install requests: Craftoria showed exactly "This pack
+is for Minecraft 1.21.1, which usually runs on Java 21, but this server's image uses Java 8. The pack may not start;
+an administrator may need to change the server's Docker image." (no loader warning: the modpack egg runs any loader);
+SkyFactory 4 showed none. CurseForge API calls (INFERRED from the code): SkyFactory 4 creation 4, Craftoria creation 7
+(lookup 3, two create attempts 2 each), the two server-page lookups 5; 16 in this part, 20 with the Tensura part,
+28 with part B. Cleanup pending the owner's go-ahead.
+
+Cleanup (RAN 2026-12-08, owner's go-ahead, each script accepting only the recorded IDs and checking name/usage first):
+servers 10 and 11 deleted with `ServerDeletionService` (both `offline` before), allocation 10 with
+`AllocationDeletionService`, egg 15 with `EggDeletionService` (0 servers using it; its 1 variable went with it), the
+`modpackinstaller::egg_id` row (only `api_key` left), and the two run states (`Cache::forget`). After snapshot identical
+to the before snapshot (`diff` empty, same md5). Wings volumes were not checked separately. The panel's `.blueprint/dev`
+holds a24a7de (later commits change docs only); `dev.bak-20261208-part3` is kept until the merge.
+The Range question is settled (part B: mediafilez.forgecdn.net answers 206 with Content-Range).
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
 **Remaining work for Claude/code is tracked in `.github/TODO.md`** (status, size, planned PR, link back here). This
@@ -845,8 +924,7 @@ Code rules:
 
 1. Optional "backup before install" using Pterodactyl's backup service.
 2. Optional wipe of the server root (with confirmation and disk-space check).
-3. Poll Wings for pull status instead of a blocking `foreground` pull. Done on branch `background-install` (see
-   "Background install").
+3. Poll Wings for pull status instead of a blocking `foreground` pull. Done, merged as #18 (see "Background install").
 4. Per-egg handling: set Java version, adjust startup command for Forge/NeoForge/Fabric. Accepting the EULA stays the
    user's own action: at most a prompt the user confirms, never automatic.
 5. Fewer CurseForge calls, without caching (the API terms forbid saving or caching API data; see "Terms compliance").

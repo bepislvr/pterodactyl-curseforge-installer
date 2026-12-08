@@ -7,6 +7,8 @@ use Illuminate\View\Factory as ViewFactory;
 use Illuminate\View\View;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ApiKeyStore;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\CurseForgeClient;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ModpackEgg;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\PanelGateway;
 use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\Admin\BlueprintAdminLibrary as BlueprintExtensionLibrary;
 use Pterodactyl\Http\Controllers\Controller;
 use Pterodactyl\Http\Requests\Admin\AdminFormRequest;
@@ -17,11 +19,15 @@ class modpackinstallerExtensionController extends Controller
 {
     private ApiKeyStore $keys;
 
+    private ModpackEgg $egg;
+
     public function __construct(
         private ViewFactory $view,
         private BlueprintExtensionLibrary $blueprint,
+        private PanelGateway $panel,
     ) {
         $this->keys = new ApiKeyStore($blueprint);
+        $this->egg = new ModpackEgg($panel, $blueprint);
     }
 
     public function index(): View
@@ -32,7 +38,7 @@ class modpackinstallerExtensionController extends Controller
     /**
      * @param array{status:string,message:string,ok:bool}|null $idCheck result of the ID check for this request only
      */
-    private function page(?array $idCheck = null, bool $keyRemoved = false): View
+    private function page(?array $idCheck = null, bool $keyRemoved = false, ?array $eggResult = null): View
     {
         // Reading the status also encrypts a key that an older version stored as plain text.
         $status = $this->keys->status();
@@ -46,6 +52,10 @@ class modpackinstallerExtensionController extends Controller
             'classId' => CurseForgeClient::CLASS_ID_MODPACKS,
             'idCheck' => $idCheck,
             'keyRemoved' => $keyRemoved,
+            // Our own values only: the egg's panel ID and our fixed egg name.
+            'egg' => $this->egg->current(),
+            'eggResult' => $eggResult,
+            'eggName' => ModpackEgg::NAME,
         ]);
     }
 
@@ -70,6 +80,41 @@ class modpackinstallerExtensionController extends Controller
         // The result quotes names CurseForge returned. It is rendered in this response and not put in the session,
         // because data obtained through the API must not be saved (API terms 3.1).
         return $this->page($curseForge->checkIds($key)->toArray());
+    }
+
+    /**
+     * POST: the "Import egg" button, the only place the extension's egg is imported (or updated in place). Root
+     * admins only (Blueprint's admin routes carry the panel's admin middleware); checked again here.
+     */
+    public function post(modpackinstallerEggRequest $request): View
+    {
+        if (!$request->user()?->root_admin) {
+            abort(403);
+        }
+        if ($request->input('action') !== 'import_egg') {
+            return $this->page(null, false, ['ok' => false, 'message' => 'Unknown action.']);
+        }
+        $nest = $this->panel->minecraftNestId();
+        if ($nest === null) {
+            return $this->page(null, false, ['ok' => false, 'message' => 'The panel has no nest named "Minecraft", so the egg was not imported.']);
+        }
+        try {
+            $result = $this->egg->importOrUpdate($nest);
+        } catch (\Throwable $e) {
+            return $this->page(null, false, ['ok' => false, 'message' => 'The panel could not import the egg: ' . $e->getMessage()]);
+        }
+
+        return $this->page(null, false, ['ok' => true, 'message' => $result['action'] === 'updated'
+            ? sprintf('The egg "%s" (ID %d) was updated from the copy shipped with the extension.', ModpackEgg::NAME, $result['id'])
+            : sprintf('The egg "%s" was imported into the Minecraft nest (ID %d).', ModpackEgg::NAME, $result['id'])]);
+    }
+}
+
+class modpackinstallerEggRequest extends AdminFormRequest
+{
+    public function rules(): array
+    {
+        return ['action' => 'required|string|in:import_egg'];
     }
 }
 

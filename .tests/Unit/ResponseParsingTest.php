@@ -164,9 +164,9 @@ class ResponseParsingTest extends ControllerTestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame([
-            ['fileId' => 5, 'serverPackFileId' => 6, 'displayName' => 'Shown', 'gameVersions' => ['1.20.1'], 'date' => '2026-02-02T00:00:00Z'],
-            ['fileId' => 1, 'serverPackFileId' => 2, 'displayName' => 'File 1', 'gameVersions' => [], 'date' => ''],
-            ['fileId' => 3, 'serverPackFileId' => 4, 'displayName' => 'named.zip', 'gameVersions' => [], 'date' => ''],
+            ['fileId' => 5, 'serverPackFileId' => 6, 'displayName' => 'Shown', 'gameVersions' => ['1.20.1'], 'date' => '2026-02-02T00:00:00Z', 'fitWarnings' => []],
+            ['fileId' => 1, 'serverPackFileId' => 2, 'displayName' => 'File 1', 'gameVersions' => [], 'date' => '', 'fitWarnings' => []],
+            ['fileId' => 3, 'serverPackFileId' => 4, 'displayName' => 'named.zip', 'gameVersions' => [], 'date' => '', 'fitWarnings' => []],
         ], $this->body($response)['versions']);
     }
 

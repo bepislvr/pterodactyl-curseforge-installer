@@ -51,6 +51,19 @@ class RecordingInstaller extends WingsPackInstaller
     /** Steps the job would report, in order: passed to the progress callback before the install "finishes". @var list<array{0:string,1:?int}> */
     public array $steps = [['downloading', 0], ['downloading', 50], ['verifying', null], ['extracting', null], ['cleaning_up', null]];
 
+    /** What rootEntries() lists after the "install" (Wings directory entries), and an optional failure. */
+    public array $root = [];
+    public ?InstallException $rootFail = null;
+
+    public function rootEntries(Server $server): array
+    {
+        if ($this->rootFail !== null) {
+            throw $this->rootFail;
+        }
+
+        return $this->root;
+    }
+
     public function assertNameFree(Server $server, string $fileName): void
     {
         if ($this->nameTaken !== null) {

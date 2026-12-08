@@ -12,7 +12,12 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Orchestra\Testbench\TestCase;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\AdminCreateController;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\CreateRunStore;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\CurseForgeClient;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ModpackEgg;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ServerCreationRun;
+use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\Admin\BlueprintAdminLibrary;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\InstallException;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\InstallJobStore;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ModpackInstallerController;
@@ -696,5 +701,133 @@ class TermsComplianceTest extends TestCase
         $this->assertSame('https://legacy.curseforge.com/x', CurseForgeClient::projectUrl(['slug' => 'my-pack', 'links' => ['websiteUrl' => 'https://legacy.curseforge.com/x']]));
         $this->assertNull(CurseForgeClient::projectUrl(['slug' => '../../evil?x=1']));
         $this->assertNull(CurseForgeClient::projectUrl(null));
+    }
+
+    // ---- admin server creation (item 16) ----------------------------------------------------------------------
+
+    /** The only fields a creation run may hold. */
+    private const RUN_FIELDS = ['id', 'state', 'step', 'percent', 'message', 'warnings', 'serverId', 'serverIdentifier',
+        'image', 'startScript', 'deletable', 'contentsChecked', 'startedAt', 'updatedAt', 'locks'];
+
+    private function assertCleanCreateRun(mixed $value): void
+    {
+        $this->assertIsArray($value);
+        $this->assertSame([], array_diff(array_keys($value), self::RUN_FIELDS), 'A creation run may hold only its own fields.');
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $value['id']);
+        $flat = serialize($value);
+        foreach ([...self::CANARIES, self::KEY, 'forgecdn', 'curseforge.com', '.zip'] as $canary) {
+            $this->assertStringNotContainsString($canary, $flat, "The creation run holds \"$canary\".");
+        }
+    }
+
+    /** @return array{0:ServerCreationRun,1:FakePanel,2:RecordingInstaller} */
+    private function creation(): array
+    {
+        $panel = (new FakePanel())->withEgg();
+        FakeDb::$data['modpackinstaller::' . ModpackEgg::SETTING] = 7;
+        $installer = new RecordingInstaller();
+        $installer->root = [['name' => 'startserver.sh', 'file' => true]];
+        $zip = new FakeZipListing();
+        $run = new ServerCreationRun(new CurseForgeClient(new BlueprintClientLibrary()), $installer, $panel, new CreateRunStore(),
+            $this->afterResponse, $zip, new ModpackEgg($panel, new BlueprintAdminLibrary()));
+        $run->sleep = static function (int $s): void {
+        };
+
+        return [$run, $panel, $installer];
+    }
+
+    private static function createInput(): array
+    {
+        return ['mod_id' => 1001, 'server_pack_file_id' => 2002, 'name' => 'Typed by the admin', 'owner' => 'admin',
+            'node_id' => 1, 'allocation_id' => 10, 'memory' => 4096, 'disk' => 10240, 'cpu' => 0,
+            'image' => 'ghcr.io/pterodactyl/yolks:java_17', 'confirm_bootstrap' => false];
+    }
+
+    private function adminRequest(): Request
+    {
+        $request = Request::create('/extensions/modpackinstaller/admin/runs/x', 'GET');
+        $request->setUserResolver(fn () => (object) ['root_admin' => true]);
+
+        return $request;
+    }
+
+    public function test_server_creation_puts_no_curseforge_data_on_the_server_or_in_storage(): void
+    {
+        $this->fakeCurseForge([], ['fileLength' => 5_000_000]);
+        [$run, $panel, $installer] = $this->creation();
+
+        [$status, $body] = $run->start(self::createInput());
+        $this->assertSame(202, $status);
+
+        // The panel's server: the admin's name, our description, no external ID, the variable from the server's own files.
+        $server = serialize($panel->created) . serialize($panel->startScripts);
+        foreach ([...self::CANARIES, 'forgecdn', '.zip'] as $canary) {
+            $this->assertStringNotContainsString($canary, $server, "The server got \"$canary\".");
+        }
+        $this->assertSame('Typed by the admin', $panel->created[0]['name']);
+        $this->assertSame(ServerCreationRun::DESCRIPTION, $panel->created[0]['description']);
+        $this->assertNull($panel->created[0]['external_id']);
+        $this->assertSame([101 => 'startserver.sh'], $panel->startScripts);
+        $this->assertCount(1, $installer->calls, 'The pack itself goes to the server, as on the server page.');
+
+        // Storage: only the run state (our fields), the locks are gone, settings hold the key and our egg ID.
+        $this->assertNotSame([], $this->cacheWrites);
+        foreach ($this->cacheWrites as $i => $key) {
+            $this->assertMatchesRegularExpression('/^modpackinstaller:create:[0-9a-f]{16}$/', $key);
+            $this->assertCleanCreateRun($this->cacheValues[$i]);
+        }
+        $this->assertSame([$this->cacheFileFor(CreateRunStore::key($body['runId']))], $this->cacheFiles(), 'Only the run state stays; the locks are released.');
+        $this->assertSame([self::RECORD, 'modpackinstaller::egg_id'], array_keys(FakeDb::$data));
+        $this->assertSame(7, FakeDb::$data['modpackinstaller::egg_id']);
+        $this->assertSame([], $this->queries);
+        $this->assertSame([], $this->logged);
+
+        // The status answer holds no CurseForge data either.
+        $answer = (new AdminCreateController(new CurseForgeClient(new BlueprintClientLibrary()), $run, new CreateRunStore()))
+            ->status($this->adminRequest(), $body['runId'])->getContent();
+        $this->assertStringContainsString('"state":"done"', $answer);
+        foreach ([...self::CANARIES, 'forgecdn', '.zip'] as $canary) {
+            $this->assertStringNotContainsString($canary, $answer);
+        }
+    }
+
+    public function test_a_failed_creation_run_stores_a_scrubbed_message(): void
+    {
+        $this->fakeCurseForge([], ['fileLength' => 5_000_000]);
+        [$run, , $installer] = $this->creation();
+        $installer->fail = new InstallException('Wings: could not write CANARY-FILE-ab12.zip from https://mediafilez.forgecdn.net/files/2002/canary-cdn-path-3d9/CANARY-FILE-ab12.zip');
+
+        [, $body] = $run->start(self::createInput());
+        $state = (new CreateRunStore())->get($body['runId']);
+        $this->assertSame('failed', $state['state']);
+        foreach ($this->cacheValues as $value) {
+            $this->assertCleanCreateRun($value);
+        }
+    }
+
+    public function test_a_refused_creation_stores_nothing(): void
+    {
+        $this->fakeCurseForge([], ['fileLength' => 7_806]);
+        [$run, $panel] = $this->creation();
+        [$status] = $run->start(self::createInput());
+        $this->assertSame(422, $status);
+        $this->assertSame([], $panel->created);
+        $this->assertSame([], $this->cacheWrites);
+        $this->assertSame([], $this->cacheFiles());
+    }
+
+    public function test_the_detector_notices_curseforge_data_in_a_creation_run(): void
+    {
+        $runs = new CreateRunStore();
+        $runs->start('0123456789abcdef', 101, '00000000', 'ghcr.io/pterodactyl/yolks:java_17', []);
+        $runs->finish('0123456789abcdef', false, 'Failed for CANARY-FILE-ab12.zip');
+        try {
+            $this->assertCleanCreateRun(Cache::get(CreateRunStore::key('0123456789abcdef')));
+        } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+            $this->assertStringContainsString('CANARY-FILE-ab12', $e->getMessage());
+
+            return;
+        }
+        $this->fail('The detector missed a canary in a creation run.');
     }
 }
