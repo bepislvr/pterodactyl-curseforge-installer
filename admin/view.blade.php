@@ -115,6 +115,7 @@
         Minecraft EULA is never accepted: that stays the server owner's own action. If the pack install fails, the
         server is kept and you can delete it here. Each creation makes about 5 CurseForge requests plus the search.
       </p>
+      <div id="mpi-search-block">
       <div class="row">
         <div class="col-md-8 form-group">
           <label for="mpi-q" class="control-label">Modpack</label>
@@ -129,8 +130,18 @@
         </div>
       </div>
       <div id="mpi-results"></div>
+      </div>
       <div id="mpi-form" style="display: none">
-        <p><strong>Pack:</strong> <span id="mpi-pack"></span></p>
+        <div class="well well-sm" id="mpi-selected" aria-label="Selected pack">
+          <p class="text-muted small" style="margin: 0">Selected pack</p>
+          <h4 style="margin: 4px 0" id="mpi-sel-name"></h4>
+          <p style="margin: 0">
+            <span id="mpi-sel-authors"></span><br />
+            Minecraft: <strong id="mpi-sel-mc"></strong> &middot; Loader: <strong id="mpi-sel-loader"></strong>
+            <span id="mpi-sel-link"></span>
+          </p>
+          <button type="button" class="btn btn-default btn-sm" id="mpi-change" style="margin-top: 6px">Change pack</button>
+        </div>
         <div class="row">
           <div class="col-md-6 form-group">
             <label for="mpi-version" class="control-label">Server pack version</label>
@@ -205,7 +216,7 @@
   var base = '/extensions/modpackinstaller/admin';
   var token = @json(csrf_token());
   var $ = function (id) { return document.getElementById(id); };
-  var state = { pack: null, versions: [], nodes: [], run: null, note: null, timer: null };
+  var state = { pack: null, versions: [], nodes: [], run: null, note: null, timer: null, busy: false };
 
   function call(method, path, body) {
     return fetch(base + path, {
@@ -251,9 +262,12 @@
     if (!a.options.length) a.appendChild(option('', 'No free allocation on this node'));
   }
   function search() {
+    // The search is hidden while a pack is selected; a lookup in progress is not interrupted.
+    if (state.busy || state.pack) return;
     var q = $('mpi-q').value.trim(), box = $('mpi-results'); box.textContent = '';
     status('Searching...');
     call('POST', '/search', { query: q }).then(function (r) {
+      if (state.pack || state.busy) return; // a pack was picked meanwhile: drop these results
       status('');
       if (!r.results || !r.results.length) { box.appendChild(el('p', 'No modpacks found.', 'text-muted')); return; }
       var list = el('div', undefined, 'list-group');
@@ -273,26 +287,58 @@
       box.appendChild(list);
     }).catch(function (e) { status(e.message, 'text-danger'); });
   }
+  // No pack selected: form and card hidden and emptied, search shown. Leaves the search text and the status alone.
+  function resetPack() {
+    state.pack = null; state.versions = [];
+    show('mpi-form', false); show('mpi-bootstrap-box', false); $('mpi-bootstrap').checked = false;
+    ['mpi-sel-name', 'mpi-sel-authors', 'mpi-sel-mc', 'mpi-sel-loader', 'mpi-sel-link', 'mpi-version'].forEach(function (id) { $(id).textContent = ''; });
+    show('mpi-search-block', true);
+  }
+  // "Change pack": back to an empty search.
+  function changePack() {
+    resetPack(); $('mpi-q').value = ''; $('mpi-results').textContent = ''; status(''); $('mpi-q').focus();
+  }
   function lookup(query) {
-    status('Looking up the pack...'); show('mpi-form', false); show('mpi-bootstrap-box', false); $('mpi-bootstrap').checked = false;
+    if (state.busy) return; // one lookup at a time: a second click cannot race into the card
+    state.busy = true; resetPack();
+    status('Looking up the pack...');
+    var found = null;
     call('POST', '/resolve', { query: query }).then(function (r) {
-      status(''); $('mpi-results').textContent = '';
-      state.pack = r.modpack; state.versions = r.versions;
-      $('mpi-pack').textContent = r.modpack.name;
-      var v = $('mpi-version'); v.textContent = '';
-      r.versions.forEach(function (x) { v.appendChild(option(x.serverPackFileId, x.displayName + ' (' + x.gameVersions.join(', ') + ')')); });
+      found = r;
       return loadOptions();
     }).then(function () {
       // After loadOptions(): it rebuilds the image list, which would drop a selection made before it.
-      versionChanged();
-      if (state.pack) show('mpi-form', true);
-    })
-      .catch(function (e) { status(e.message, 'text-danger'); });
+      selectPack(found);
+    }).catch(function (e) { resetPack(); status(e.message, 'text-danger'); })
+      .then(function () { state.busy = false; });
+  }
+  // Shows the pack as the selected-pack card and hides the search, emptied, so no other search text can be in view
+  // or submitted while this pack is selected.
+  function selectPack(r) {
+    state.pack = r.modpack; state.versions = r.versions;
+    $('mpi-sel-name').textContent = r.modpack.name;
+    var authors = r.modpack.authors || [];
+    $('mpi-sel-authors').textContent = authors.length ? 'by ' + authors.join(', ') : 'Author not listed';
+    var link = $('mpi-sel-link'); link.textContent = '';
+    if (/^https:\/\/(www\.)?curseforge\.com\//.test(r.modpack.projectUrl || '')) {
+      link.appendChild(document.createTextNode(' \u00b7 '));
+      var a = el('a', 'CurseForge page'); a.href = r.modpack.projectUrl; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      link.appendChild(a);
+    }
+    var v = $('mpi-version'); v.textContent = '';
+    r.versions.forEach(function (x) { v.appendChild(option(x.serverPackFileId, x.displayName + ' (' + x.gameVersions.join(', ') + ')')); });
+    $('mpi-q').value = ''; $('mpi-results').textContent = ''; show('mpi-search-block', false);
+    versionChanged();
+    status('');
+    show('mpi-form', true);
   }
   function versionChanged() {
     var id = Number($('mpi-version').value);
     var x = state.versions.filter(function (v) { return v.serverPackFileId === id; })[0];
     var hint = $('mpi-image-hint');
+    // The card follows the selected version: Minecraft version and loader can differ between versions.
+    $('mpi-sel-mc').textContent = x && x.minecraft ? x.minecraft : 'not found';
+    $('mpi-sel-loader').textContent = x && x.loaders && x.loaders.length ? x.loaders.join(', ') : 'not named by the pack';
     show('mpi-bootstrap-box', false); $('mpi-bootstrap').checked = false;
     if (x && x.suggestedImage) {
       $('mpi-image').value = x.suggestedImage;
@@ -302,6 +348,11 @@
     }
   }
   function create() {
+    // Only the pack on the card can be submitted: never while the search is open or holds text.
+    if (!state.pack || state.busy || $('mpi-search-block').style.display !== 'none' || $('mpi-q').value.trim() !== '') {
+      status('Select a pack first: search, then pick one from the list.', 'text-danger');
+      return;
+    }
     var body = {
       mod_id: state.pack.id, server_pack_file_id: Number($('mpi-version').value), name: $('mpi-name').value,
       owner: $('mpi-owner').value, node_id: Number($('mpi-node').value), allocation_id: Number($('mpi-alloc').value),
@@ -329,6 +380,8 @@
         state.timer = setTimeout(poll, 2000);
         return;
       }
+      // The run has ended (or is unknown): back to an empty search for the next creation. The delete box stays.
+      resetPack(); $('mpi-q').value = ''; $('mpi-results').textContent = '';
       if (r.state === 'none') { status('The run is no longer known. Check Admin > Servers.', 'text-warning'); return; }
       var s = status(r.message, r.state === 'done' ? 'text-success' : 'text-danger');
       (r.warnings || []).forEach(function (w) { s.appendChild(el('p', w, 'text-warning')); });
@@ -349,6 +402,7 @@
   $('mpi-search').addEventListener('click', search);
   $('mpi-q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); search(); } });
   $('mpi-lookup').addEventListener('click', function () { var q = $('mpi-q').value.trim(); if (q) lookup(q); });
+  $('mpi-change').addEventListener('click', changePack);
   $('mpi-version').addEventListener('change', versionChanged);
   $('mpi-node').addEventListener('change', fillAllocations);
   $('mpi-create-btn').addEventListener('click', create);

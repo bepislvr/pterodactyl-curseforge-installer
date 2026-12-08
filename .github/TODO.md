@@ -27,6 +27,8 @@ Done: item 11, background install with progress, merged as [#18](https://github.
 
 Done: item 16, admin server creation, merged as [#19](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/19) on 2026-12-08 ([details](../.claude/CLAUDE.md#server-creation-2026-12-08-branch-server-creation)).
 
+In review: item 18, selected-pack card on the create form ([#22](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/22), branch `selected-pack-card`, [details](../.claude/CLAUDE.md#selected-pack-card-2026-12-08-item-18-branch-selected-pack-card)). Built and checked on the test panel (look-ups only).
+
 ## Verification still to do (tests only, no code)
 
 | # | Item | Status | Size | PR | Details |
@@ -56,6 +58,6 @@ Improvements to the admin "Create a server from a modpack" form (`admin/view.bla
 
 | # | Item | Status | Size | PR | Details |
 |---|---|---|---|---|---|
-| 18 | A. Pack search is misleading when a pack is already selected. Once a pack is picked, show it as a "selected pack" card (name, author, Minecraft version, loader) with a "Change pack" button; clear or collapse the search box and results; never allow submitting with search text that differs from the selected pack. | planned | S | none | [Server creation](../.claude/CLAUDE.md#server-creation-2026-12-08-branch-server-creation) |
+| 18 | A. Pack search is misleading when a pack is already selected. Once a pack is picked, show it as a "selected pack" card (name, author, Minecraft version, loader) with a "Change pack" button; clear or collapse the search box and results; never allow submitting with search text that differs from the selected pack. | in review (branch `selected-pack-card`; built and checked on the test panel) | S | [#22](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/22) | [Server creation](../.claude/CLAUDE.md#server-creation-2026-12-08-branch-server-creation) |
 | 19 | B. Owner picker: a searchable dropdown. After 2 typed characters, list matching accounts (username or email) to pick by click or keyboard. Admin-only lookup, limited results. Check first whether the panel's own admin user search (used by the stock "Create server" page) can be reused. | planned | M | none | [Server creation](../.claude/CLAUDE.md#server-creation-2026-12-08-branch-server-creation) |
 | 20 | C. Options missing compared with the panel's own "Create server" page: description (admin-typed, never from CurseForge), additional allocations, swap, block IO weight, CPU pinning, OOM killer toggle, feature limits (databases, allocations, backups), startup command override. Keep "start server when installed" off and hidden (EULA); egg stays the modpack egg. When building this, list stock page vs ours and say why anything is left out. | planned | M | none | [Server creation](../.claude/CLAUDE.md#server-creation-2026-12-08-branch-server-creation), [plan](SERVER-CREATION-PLAN.md#decisions-taken-in-item-16-2026-12-08) (current fixed values: decision "Server data") |

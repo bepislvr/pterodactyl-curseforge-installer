@@ -1,0 +1,12 @@
+{
+  "name": "modpackinstaller-browser-tests",
+  "private": true,
+  "description": "Dev-only browser tests for the admin page's create form. Not part of the extension (dot folder: never exported).",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-timeout=60000"
+  },
+  "devDependencies": {
+    "playwright-core": "1.56.1"
+  }
+}
