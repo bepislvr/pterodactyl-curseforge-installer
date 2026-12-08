@@ -500,15 +500,18 @@ For the rest of "Decide before item 11 is built", the plan's own recommendations
 - **Status schema**: key `modpackinstaller:job:<server uuid>` (one job per server; the per-server lock already allows
   only one), not `run:<runId>`. Fields, and only these: `id` (16 random hex characters), `state` (`running`,
   `installed`, `failed`), `step` (`starting`, `downloading`, `verifying`, `extracting`, `cleaning_up`, `done`), `percent`,
-  `message`, `warnings`, `startedAt`, `updatedAt`. Messages are our own sentences, not codes; Wings' messages are scrubbed
+  `message`, `warnings`, `startedAt`, `updatedAt`, and `locks` (names and Laravel's random owner tokens of the job's
+  lock and slot; never returned by the endpoint). Messages are our own sentences, not codes; Wings' messages are scrubbed
   of the URL and file name. TTL 1 h while running, 10 min after the end.
 - **"Delete it when the job ends"**: the result is kept until the status endpoint has returned it once (or 10 min),
   so the page can show it; then it is deleted. The locks are released when the job ends.
 - **Recovery after a reload**: the page asks the status endpoint once on load (no CurseForge call). No run ID in the URL
   is needed, because the status is per server.
 - **Heartbeat**: every Wings progress poll (2 s), also a failed one. Stale after 120 s, or 960 s while extracting
-  (one blocking Wings call of up to 15 min). A stale job is reported as "stopped unexpectedly" and its state deleted;
-  locks are not released early, they expire (lock TTL 3000 s = 1800 s download deadline + 900 s extraction + margin).
+  (one blocking Wings call of up to 15 min). A stale job is reported as "stopped unexpectedly", its own lock and slot
+  are released (by the owner tokens stored in the job state, so a lock a newer install holds is left alone), and its
+  state is deleted. Unread, the locks expire on their own (TTL 3000 s, also the job's PHP time limit; longest job about
+  2837 s: 1800 s download deadline + 900 s extraction + the short Wings calls).
   A leftover archive is not cleaned up by the next run; the name check refuses the next install until the user deletes it.
 - **Cap and lock**: unchanged (2 installs per panel, 1 per server), now held until the job ends rather than the request.
 - **Server-page install** moved to the engine in the same PR (recommended: one engine).

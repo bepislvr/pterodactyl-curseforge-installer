@@ -5,6 +5,7 @@ namespace ModpackInstaller\Tests;
 use Illuminate\Support\Facades\Cache;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\InstallJobStore;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ModpackInstallerController;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\WingsPackInstaller;
 use Pterodactyl\Models\Server;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -134,8 +135,170 @@ class InstallJobTest extends ControllerTestCase
 
     public function test_an_unread_result_expires_after_ten_minutes(): void
     {
+        $this->fakeInstallable();
+        $this->controller()->install($this->request(self::INSTALL), self::server());
         $this->assertSame(600, InstallJobStore::FINISHED_TTL);
+
+        $this->travel(599)->seconds();
+        $this->assertIsArray(Cache::get(InstallJobStore::key(self::server())), 'Still there just before the TTL.');
+        $this->travel(2)->seconds();
+        $this->assertNull(Cache::get(InstallJobStore::key(self::server())), 'Gone after 10 minutes, unread.');
+    }
+
+    public function test_the_state_of_a_job_that_died_unread_expires_after_an_hour(): void
+    {
+        $this->fakeInstallable();
+        $this->afterResponse->hold = true; // the job never runs: as if the process died right after the response
+        $this->controller()->install($this->request(self::INSTALL), self::server());
+        $this->assertSame(3600, InstallJobStore::RUNNING_TTL);
         $this->assertGreaterThan(ModpackInstallerController::INSTALL_LOCK_SECONDS, InstallJobStore::RUNNING_TTL);
+
+        $this->travel(3599)->seconds();
+        $this->assertIsArray(Cache::get(InstallJobStore::key(self::server())));
+        $this->travel(2)->seconds();
+        $this->assertNull(Cache::get(InstallJobStore::key(self::server())));
+    }
+
+    // ---- locks of a job that died ---------------------------------------------------------------------------------
+
+    private function lockFree(string $name): bool
+    {
+        $lock = Cache::lock($name, 1);
+        if (!$lock->get()) {
+            return false;
+        }
+        $lock->release();
+
+        return true;
+    }
+
+    public function test_the_locks_of_a_job_that_died_expire_on_their_own_even_if_nobody_reads_the_status(): void
+    {
+        $this->fakeInstallable();
+        $server = self::server();
+        $this->afterResponse->hold = true; // never runs, never releases
+        $this->controller()->install($this->request(self::INSTALL), $server);
+
+        $this->assertFalse($this->lockFree(ModpackInstallerController::installLockKey($server)));
+        $this->assertFalse($this->lockFree(ModpackInstallerController::installSlotKey(0)));
+        $this->travel(ModpackInstallerController::INSTALL_LOCK_SECONDS - 1)->seconds();
+        $this->assertFalse($this->lockFree(ModpackInstallerController::installLockKey($server)));
+        $this->travel(2)->seconds();
+        $this->assertTrue($this->lockFree(ModpackInstallerController::installLockKey($server)));
+        $this->assertTrue($this->lockFree(ModpackInstallerController::installSlotKey(0)));
+    }
+
+    public function test_stale_job_detection_releases_the_server_lock_and_the_slot_so_a_new_install_can_start(): void
+    {
+        $this->fakeInstallable();
+        $server = self::server();
+        $this->afterResponse->hold = true;
+        $this->controller()->install($this->request(self::INSTALL), $server);
+        $this->afterResponse->pending = []; // the process died: the job never runs and never releases anything
+
+        $this->clock += InstallJobStore::STALE_SECONDS + 1;
+        $status = $this->jobStatus($server);
+
+        $this->assertSame('failed', $status['state']);
+        $this->assertStringStartsWith('The install stopped unexpectedly on the panel.', $status['message']);
+        $this->assertTrue($this->lockFree(ModpackInstallerController::installLockKey($server)), 'The server must not stay locked.');
+        $this->assertTrue($this->lockFree(ModpackInstallerController::installSlotKey(0)), 'The slot must be free again.');
+        $this->afterResponse->hold = false;
+        $this->assertSame(202, $this->controller()->install($this->request(self::INSTALL), $server)->getStatusCode());
+    }
+
+    public function test_stale_job_detection_leaves_a_lock_alone_that_another_install_holds_now(): void
+    {
+        $this->fakeInstallable();
+        $server = self::server();
+        $this->afterResponse->hold = true;
+        $this->controller()->install($this->request(self::INSTALL), $server);
+        $this->afterResponse->pending = [];
+
+        // The old locks expire, and a new install (by other means) holds the server lock with another owner.
+        $this->travel(ModpackInstallerController::INSTALL_LOCK_SECONDS + 1)->seconds();
+        $newLock = Cache::lock(ModpackInstallerController::installLockKey($server), 60);
+        $this->assertTrue($newLock->get());
+
+        $this->clock += InstallJobStore::STALE_SECONDS + 1;
+        $this->jobStatus($server);
+
+        $this->assertFalse($this->lockFree(ModpackInstallerController::installLockKey($server)), 'Another owner\'s lock was released.');
+        $newLock->release();
+    }
+
+    public function test_a_live_job_keeps_its_locks_while_the_status_is_read(): void
+    {
+        $this->fakeInstallable();
+        $server = self::server();
+        $this->afterResponse->hold = true;
+        $this->controller()->install($this->request(self::INSTALL), $server);
+
+        $this->clock += InstallJobStore::STALE_SECONDS;
+        $this->assertSame('running', $this->jobStatus($server)['state']);
+        $this->assertFalse($this->lockFree(ModpackInstallerController::installLockKey($server)));
+        $this->afterResponse->runPending();
+        $this->assertTrue($this->lockFree(ModpackInstallerController::installLockKey($server)));
+    }
+
+    public function test_the_status_answer_never_includes_the_lock_tokens(): void
+    {
+        $this->fakeInstallable();
+        $this->afterResponse->hold = true;
+        $this->controller()->install($this->request(self::INSTALL), self::server());
+
+        $answer = $this->controller()->installStatus($this->request([]), self::server())->getContent();
+
+        $this->assertStringNotContainsString('locks', $answer);
+        $this->assertStringNotContainsString('install-lock', $answer);
+    }
+
+    public function test_a_stored_lock_name_that_is_not_ours_is_never_released(): void
+    {
+        $server = self::server();
+        $foreign = Cache::lock('some-other-extension:lock', 60);
+        $this->assertTrue($foreign->get());
+        // start() drops a foreign name...
+        $this->jobs->start($server, 'aaaaaaaaaaaaaaaa', [['some-other-extension:lock', $foreign->owner()]]);
+        $this->assertSame([], Cache::get(InstallJobStore::key($server))['locks']);
+        // ...and take() refuses one that reached the cache some other way.
+        Cache::put(InstallJobStore::key($server), [
+            'id' => 'aaaaaaaaaaaaaaaa', 'state' => 'running', 'step' => 'downloading', 'percent' => 5, 'message' => null,
+            'warnings' => [], 'startedAt' => $this->clock, 'updatedAt' => $this->clock,
+            'locks' => [['some-other-extension:lock', $foreign->owner()]],
+        ], 60);
+
+        $this->clock += InstallJobStore::STALE_SECONDS + 1;
+        $this->assertSame('failed', $this->jobStatus($server)['state']);
+
+        $this->assertFalse($this->lockFree('some-other-extension:lock'));
+        $foreign->release();
+    }
+
+    // ---- time limit ------------------------------------------------------------------------------------------------
+
+    public function test_the_job_sets_a_time_limit_that_covers_the_longest_job(): void
+    {
+        // Longest successful job: list (15 s, the panel's Guzzle default), start (30 s), the download deadline plus one
+        // poll that may overshoot it (2 s + 30 s), list + power state (15 s each), extraction, delete + list (15 s each).
+        $worst = 15 + WingsPackInstaller::REQUEST_TIMEOUT + WingsPackInstaller::DOWNLOAD_DEADLINE
+            + WingsPackInstaller::POLL_SECONDS + WingsPackInstaller::REQUEST_TIMEOUT + 15 + 15
+            + WingsPackInstaller::EXTRACT_TIMEOUT + 15 + 15;
+        $this->assertSame(2837, $worst);
+        $this->assertGreaterThan($worst, ModpackInstallerController::JOB_TIME_LIMIT);
+        $this->assertGreaterThanOrEqual(ModpackInstallerController::JOB_TIME_LIMIT, ModpackInstallerController::INSTALL_LOCK_SECONDS,
+            'The locks must outlive a job that is still within its time limit.');
+        $this->assertGreaterThan(WingsPackInstaller::EXTRACT_TIMEOUT, InstallJobStore::STALE_SECONDS_EXTRACTING);
+
+        $this->fakeInstallable();
+        $before = ini_get('max_execution_time');
+        try {
+            set_time_limit(0);
+            $this->controller()->install($this->request(self::INSTALL), self::server());
+            $this->assertSame('3000', ini_get('max_execution_time'), 'The job must set its own time limit when it starts.');
+        } finally {
+            set_time_limit((int) $before);
+        }
     }
 
     // ---- lost heartbeat ----------------------------------------------------------------------------------------
@@ -190,7 +353,7 @@ class InstallJobTest extends ControllerTestCase
         $this->jobs->finish($server, 'aaaaaaaaaaaaaaaa', InstallJobStore::FAILED, 'x', ['w', 5, null]);
 
         $stored = Cache::get(InstallJobStore::key($server));
-        $this->assertSame(['id', 'state', 'step', 'percent', 'message', 'warnings', 'startedAt', 'updatedAt'], array_keys($stored));
+        $this->assertSame(['id', 'state', 'step', 'percent', 'message', 'warnings', 'startedAt', 'updatedAt', 'locks'], array_keys($stored));
         $this->assertSame(['w'], $stored['warnings']);
         $this->assertSame('modpackinstaller:job:00000000-0000-0000-0000-000000000001', InstallJobStore::key($server));
     }

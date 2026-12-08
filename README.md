@@ -154,8 +154,9 @@ results' "server pack" badge misses a pack that has one.
   - A download that has not finished after 30 minutes is cancelled and the partial file removed.
   - If Wings stops answering 5 times in a row, the panel stops waiting and leaves the file to Wings (check the Files tab).
   - Each running install still holds one PHP-FPM worker until it ends (at most 2 installs at a time on the panel).
-  - If the PHP worker dies mid-install (PHP-FPM restart), the page reports that the install stopped unexpectedly. A new
-    install on that server is refused until the old lock expires (50 minutes); a leftover archive must be deleted by hand.
+  - If the PHP worker dies mid-install (PHP-FPM restart), the page reports that the install stopped unexpectedly once
+    no progress has been recorded for 2 minutes (16 while extracting), and frees that server and its install slot. If
+    nobody opens the page, the locks expire on their own after 50 minutes. A leftover archive must be deleted by hand.
   - Only the extension's own job state is kept (in the panel's cache) while an install runs, and until the page has
     read the result (at most 10 minutes): no CurseForge data. If two people watch the same server, only the first page
     to ask sees the final result.

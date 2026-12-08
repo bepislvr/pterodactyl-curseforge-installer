@@ -31,6 +31,9 @@ class WingsPackInstaller
     /** Consecutive failed progress questions to Wings before the panel gives up on the download. */
     public const MAX_POLL_FAILURES = 5;
 
+    /** The panel's own timeout for Wings' extraction (READ: DaemonFileRepository::decompressFile(), 60 * 15). */
+    public const EXTRACT_TIMEOUT = 900;
+
     /** Seconds the panel waits for one answer from Wings (start, progress, cancel). */
     public const REQUEST_TIMEOUT = 30;
 

@@ -679,9 +679,18 @@ What changed:
   names the size; the delete-failure warning no longer names the file.
 - Page: start request with a 60 s timeout, then polls every 2 s and shows the step and percent; one status request on
   page load picks up a running job. The 504 "may still be running" path is gone.
-- Lock TTL 1800 -> 3000 s.
+- Lock TTL 1800 -> 3000 s; the job sets `set_time_limit(JOB_TIME_LIMIT)` = 3000 s when it starts (the old 900 s is
+  gone). Longest job (READ, tested as arithmetic): 15 + 30 + 1800 + 2 + 30 + 15 + 15 + 900 + 15 + 15 = 2837 s.
+  PHP-FPM `request_terminate_timeout` is unset on the test VM (READ: `www.conf:392`).
+- A process that dies mid-job: the job state stores its lock and slot names with Laravel's owner tokens. The first
+  status read after the heartbeat limit reports the job as stopped and releases exactly those two locks
+  (`Cache::restoreLock(name, owner)->release()`, only our lock names). Unread, locks expire after 3000 s, the running
+  state after 3600 s, a finished result after 600 s.
 
-Tests (RAN): 369 tests. New `InstallJobTest` (20: each state, read once, 10 min result TTL, heartbeat limits, old job
+Tests (RAN): 377 tests. New `InstallJobTest` (28: time limit set by the job and covering the longest job, locks
+expiring unread, stale detection freeing the server and slot so a new install starts, a lock a newer install holds or
+a foreign lock name left alone, lock tokens never in the status answer, unread result and dead running state expiring
+by time travel; each state, read once, 10 min result TTL, heartbeat limits, old job
 cannot overwrite a newer one, field allow-list, `installing` / `install_failed` refused before any lock, Wings or
 CurseForge request, status needs `file.create`, per-server isolation, status makes no outside request, cap with two
 held jobs, nothing scheduled on refusal). `WingsPackInstallerTest` rewritten for the background pull (deadline,
@@ -691,7 +700,9 @@ hold no canary, failure messages and warnings that name the file or URL are scru
 Test doubles: `DeferredAfterResponse` runs the job at once or holds it. Fifteen deliberate breakages (installing
 refusal removed, locks released at handover, file name stored, no scrub, no cancel or no delete at the deadline, result
 kept after read, status without permission or cacheable, stale never detected, no heartbeat on failed poll, no power
-re-check, extra field stored, foreground pull, locks not released after a throwable) are each caught.
+re-check, extra field stored, foreground pull, locks not released after a throwable) are each caught, and eight more
+for the time limit and locks (stale not releasing, force-release of any owner, no lock-name check, 900 s limit, no
+limit, result without TTL, lock TTL 1800, lock tokens not stored).
 
 Not yet run: `blueprint -build`, `tsc`, and the live check through the browser (Craftoria and a pack over 300 s).
 

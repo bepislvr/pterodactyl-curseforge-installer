@@ -183,7 +183,7 @@ class TermsComplianceTest extends TestCase
     }
 
     /** The only fields a job state may hold. */
-    private const JOB_FIELDS = ['id', 'state', 'step', 'percent', 'message', 'warnings', 'startedAt', 'updatedAt'];
+    private const JOB_FIELDS = ['id', 'state', 'step', 'percent', 'message', 'warnings', 'startedAt', 'updatedAt', 'locks'];
 
     /** A job state as written to the cache: our own fields only, and no CurseForge data or key anywhere in it. */
     private function assertCleanJobState(mixed $value): void
@@ -191,6 +191,12 @@ class TermsComplianceTest extends TestCase
         $this->assertIsArray($value, 'A job state must be an array of our own fields.');
         $this->assertSame([], array_diff(array_keys($value), self::JOB_FIELDS), 'A job state may hold only its own fields.');
         $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $value['id']);
+        // The job's own lock and slot: their names (server UUID / slot number) and Laravel's random owner tokens.
+        foreach ($value['locks'] ?? [] as $held) {
+            $this->assertMatchesRegularExpression('/^modpackinstaller:install-(lock:[0-9a-f-]{36}|slot:\d)$/', $held[0]);
+            $this->assertMatchesRegularExpression('/^[A-Za-z0-9]{16}$/', $held[1]);
+            $this->assertCount(2, $held);
+        }
         $flat = serialize($value);
         foreach ([...self::CANARIES, self::KEY, 'forgecdn', 'curseforge.com', '.zip'] as $canary) {
             $this->assertStringNotContainsString($canary, $flat, "The job state holds \"$canary\".");

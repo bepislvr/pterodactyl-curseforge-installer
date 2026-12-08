@@ -35,7 +35,11 @@ class InstallJobStore
     public const STALE_SECONDS = 120;
     public const STALE_SECONDS_EXTRACTING = 960;
 
-    private const KEYS = ['id', 'state', 'step', 'percent', 'message', 'warnings', 'startedAt', 'updatedAt'];
+    /** `locks`: names and random owner tokens of the job's install lock and slot. Never returned by the endpoint. */
+    private const KEYS = ['id', 'state', 'step', 'percent', 'message', 'warnings', 'startedAt', 'updatedAt', 'locks'];
+
+    /** The only lock names a job state may release. */
+    private const LOCK_NAME = '/^modpackinstaller:install-(lock:[0-9a-f-]{36}|slot:\d{1,2})$/';
 
     /** @var \Closure():int */
     public \Closure $now;
@@ -51,12 +55,15 @@ class InstallJobStore
         return 'modpackinstaller:job:' . $server->uuid;
     }
 
-    public function start(Server $server, string $id): void
+    /** @param list<array{0:string,1:string}> $locks the job's lock and slot: [name, owner token] each */
+    public function start(Server $server, string $id, array $locks = []): void
     {
         $now = ($this->now)();
         $this->write($server, [
             'id' => $id, 'state' => self::RUNNING, 'step' => 'starting', 'percent' => null,
             'message' => null, 'warnings' => [], 'startedAt' => $now, 'updatedAt' => $now,
+            'locks' => array_values(array_filter($locks, static fn ($l) => is_array($l) && count($l) === 2
+                && is_string($l[0]) && preg_match(self::LOCK_NAME, $l[0]) && is_string($l[1]) && $l[1] !== '')),
         ], self::RUNNING_TTL);
     }
 
@@ -86,12 +93,18 @@ class InstallJobStore
         $job['message'] = $message;
         $job['warnings'] = array_values(array_filter($warnings, 'is_string'));
         $job['updatedAt'] = ($this->now)();
+        // The job releases its own locks; nothing left to release.
+        $job['locks'] = [];
         $this->write($server, $job, self::FINISHED_TTL);
     }
 
     /**
      * What the status endpoint reports. A finished job is deleted once it has been read; a running job that has
-     * stopped sending heartbeats is reported as failed and deleted. Returns null when there is no job.
+     * stopped sending heartbeats is reported as failed, its install lock and slot are released, and it is deleted.
+     * Returns null when there is no job.
+     *
+     * Releasing goes by the owner tokens the job stored: a lock that has meanwhile expired and been taken by a new
+     * install has another owner and is left alone. If no one reads the status, the locks still expire with their TTL.
      */
     public function take(Server $server): ?array
     {
@@ -108,9 +121,14 @@ class InstallJobStore
             $job['state'] = self::FAILED;
             $job['step'] = 'done';
             $job['percent'] = null;
-            $job['message'] = 'The install stopped unexpectedly on the panel. Check the Files tab before trying again. ' .
-                'A new install on this server may be refused for up to an hour, until the old one\'s lock expires.';
+            $job['message'] = 'The install stopped unexpectedly on the panel. Check the Files tab before trying again: ' .
+                'delete a leftover .zip archive of the pack there, or the next install will refuse to overwrite it.';
             $job['warnings'] = [];
+            foreach (is_array($job['locks'] ?? null) ? $job['locks'] : [] as $held) {
+                if (is_array($held) && is_string($held[0] ?? null) && preg_match(self::LOCK_NAME, $held[0]) && is_string($held[1] ?? null)) {
+                    Cache::restoreLock($held[0], $held[1])->release();
+                }
+            }
         }
 
         Cache::forget(self::key($server));

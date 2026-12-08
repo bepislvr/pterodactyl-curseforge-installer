@@ -13,10 +13,14 @@ use Pterodactyl\Models\Server;
 class ModpackInstallerController extends ClientApiController
 {
     /**
-     * Seconds an install lock (and slot) lives if the job dies without releasing it. Longer than the longest job:
-     * download deadline (WingsPackInstaller::DOWNLOAD_DEADLINE, 1800 s) + extraction (up to 900 s) + margin.
+     * Seconds an install lock (and slot) lives if the job dies without releasing it, and the job's PHP time limit.
+     * Longer than the longest job: download deadline (WingsPackInstaller::DOWNLOAD_DEADLINE, 1800 s) + extraction
+     * (WingsPackInstaller::EXTRACT_TIMEOUT, 900 s) + the short Wings calls around them (see JobLimitsTest).
      */
     public const INSTALL_LOCK_SECONDS = 3000;
+
+    /** The job's PHP time limit, set when it starts after the response. */
+    public const JOB_TIME_LIMIT = self::INSTALL_LOCK_SECONDS;
 
     /**
      * Installs that may run at the same time on the whole panel. Each job keeps a PHP-FPM worker busy after the
@@ -155,7 +159,7 @@ class ModpackInstallerController extends ClientApiController
 
         // At most MAX_CONCURRENT_INSTALLS on the whole panel. Each slot is a lock with a fixed name and no
         // CurseForge data, like the per-server lock.
-        $slot = $this->takeInstallSlot();
+        [$slotName, $slot] = $this->takeInstallSlot() ?? [null, null];
         if ($slot === null) {
             $lock->release();
 
@@ -170,7 +174,10 @@ class ModpackInstallerController extends ClientApiController
         // From here on, the job releases both locks when it ends. Until it has been handed over, this method does.
         $handedOver = false;
         try {
-            $response = $this->prepareAndStart($server, (int) $data['mod_id'], (int) $data['server_pack_file_id'], $lock, $slot);
+            $response = $this->prepareAndStart($server, (int) $data['mod_id'], (int) $data['server_pack_file_id'], $lock, $slot, [
+                [self::installLockKey($server), $lock->owner()],
+                [$slotName, $slot->owner()],
+            ]);
             $handedOver = $response->getStatusCode() === 202;
 
             return $response;
@@ -194,12 +201,13 @@ class ModpackInstallerController extends ClientApiController
         return 'modpackinstaller:install-slot:' . $slot;
     }
 
-    private function takeInstallSlot(): ?Lock
+    /** @return array{0:string,1:Lock}|null the slot's name and lock */
+    private function takeInstallSlot(): ?array
     {
         for ($i = 0; $i < self::MAX_CONCURRENT_INSTALLS; $i++) {
             $slot = Cache::lock(self::installSlotKey($i), self::INSTALL_LOCK_SECONDS);
             if ($slot->get()) {
-                return $slot;
+                return [self::installSlotKey($i), $slot];
             }
         }
 
@@ -207,7 +215,8 @@ class ModpackInstallerController extends ClientApiController
     }
 
     /** Everything that can be refused quickly, then the job. Returns 202 only when the job was handed over. */
-    private function prepareAndStart(Server $server, int $modId, int $serverPackFileId, Lock $lock, Lock $slot): JsonResponse
+    /** @param list<array{0:string,1:string}> $locks names and owner tokens of the lock and slot, for InstallJobStore */
+    private function prepareAndStart(Server $server, int $modId, int $serverPackFileId, Lock $lock, Lock $slot, array $locks): JsonResponse
     {
         // Extracting into a running server can corrupt its world and files. Checked with Wings before any
         // CurseForge request, so a refusal costs no API calls. The job checks again before extracting.
@@ -249,7 +258,9 @@ class ModpackInstallerController extends ClientApiController
 
         // Our own random ID. The URL, file name and size stay in this PHP process's memory only.
         $jobId = bin2hex(random_bytes(8));
-        $this->jobs->start($server, $jobId);
+        // The locks' names and random owner tokens go with it, so a job found dead can have exactly its own locks
+        // released (InstallJobStore::take()).
+        $this->jobs->start($server, $jobId, $locks);
 
         $url = $download['url'];
         $size = $download['fileLength'];
@@ -259,7 +270,7 @@ class ModpackInstallerController extends ClientApiController
         // sure nothing that names the file or its URL reaches the job state.
         $clean = static fn (string $text): string => WingsPackInstaller::scrub($text, $url, $fileName);
         $this->afterResponse->run(static function () use ($installer, $jobs, $server, $jobId, $url, $fileName, $size, $lock, $slot, $clean): void {
-            @set_time_limit(self::INSTALL_LOCK_SECONDS);
+            @set_time_limit(self::JOB_TIME_LIMIT);
             ignore_user_abort(true);
             try {
                 $warnings = $installer->pullAndExtract(
