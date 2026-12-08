@@ -367,7 +367,8 @@ Chromium (Playwright's headless shell, `playwright-core` driving it) logged in a
 
 Merged as PR #14 (squash, 0c53108, 2026-12-08, head 8d2c946; branch kept). After the merge (RAN): main's tree equals the
 PR head; `.blueprint/dev` (50 files) differs from main only in `README.md`, `.claude/CLAUDE.md` and `.github/TODO.md`,
-all docs, so no rebuild. Deleting `dev.bak-20261208` waits for the owner's OK.
+all docs, so no rebuild. `/var/www/pterodactyl/.blueprint/dev.bak-20261208` was deleted on 2026-12-08 with the
+owner's OK (RAN; `.blueprint/dev` and `.blueprint/dev.bak-20261208-part1` checked unchanged by file hashes).
 
 ## Live CurseForge run (2026-12-03, real API key)
 
