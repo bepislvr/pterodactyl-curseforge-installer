@@ -803,7 +803,12 @@ SkyFactory 4 showed none. CurseForge API calls (INFERRED from the code): SkyFact
 (lookup 3, two create attempts 2 each), the two server-page lookups 5; 16 in this part, 20 with the Tensura part,
 28 with part B. Cleanup pending the owner's go-ahead.
 
-Not yet done: cleanup (allocation 10, egg 15, the `modpackinstaller::egg_id` row, servers 10 and 11), push and PR.
+Cleanup (RAN 2026-12-08, owner's go-ahead, each script accepting only the recorded IDs and checking name/usage first):
+servers 10 and 11 deleted with `ServerDeletionService` (both `offline` before), allocation 10 with
+`AllocationDeletionService`, egg 15 with `EggDeletionService` (0 servers using it; its 1 variable went with it), the
+`modpackinstaller::egg_id` row (only `api_key` left), and the two run states (`Cache::forget`). After snapshot identical
+to the before snapshot (`diff` empty, same md5). Wings volumes were not checked separately. The panel's `.blueprint/dev`
+holds a24a7de (later commits change docs only); `dev.bak-20261208-part3` is kept until the merge.
 The Range question is settled (part B: mediafilez.forgecdn.net answers 206 with Content-Range).
 
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
