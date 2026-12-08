@@ -40,7 +40,10 @@ Modpack Installer). Normal users never see this; the endpoints carry the panel's
    "Modpack server pack": an install script that does nothing, a startup command `bash ./{{START_SCRIPT}}`, and the
    images `ghcr.io/pterodactyl/yolks` Java 8, 11, 16, 17, 21 and 25. Pressing the button again updates it in place.
    **Uninstalling the extension does not remove the egg**; delete it under Admin > Nests > Minecraft if no server uses it.
-2. **Fill in the form**: the pack (search, or URL/slug/ID), the version, a server name you type (never taken from the
+2. **Fill in the form**: the pack (search, or URL/slug/ID). The picked pack is shown as a "Selected pack" card (name,
+   authors, Minecraft version and loader of the chosen version, link to its CurseForge page); the search box is emptied
+   and hidden while a pack is selected, and "Change pack" brings it back. Only the pack on the card can be submitted.
+   Then the version, a server name you type (never taken from the
    pack), the owner (username or e-mail), the node, a free allocation on that node (no new allocations are made), RAM,
    disk and CPU limits, and the Java image. The image is proposed from the pack's Minecraft version (1.16.5 and older:
    Java 8; 1.17.x: 16; 1.18 to 1.20.4: 17; 1.20.5 to 1.21.x: 21; 26.1 and newer: 25) and can be changed.
@@ -93,6 +96,7 @@ start script variable comes from the server's own files. The run's state in the 
 | `private/remove.sh`, `private/forget-settings.php` | Removal hook: on `blueprint -remove`, deletes the extension's own settings rows (the saved key). Runs as the web server user |
 | `dashboard/` | React page and `Components.yml` registration (this directory is `dashboard.components`) |
 | `.tests/` | Dev-only PHPUnit harness (`Http::fake()`, no network): `composer install -d .tests && .tests/vendor/bin/phpunit -c .tests/phpunit.xml` |
+| `.tests/browser/` | Dev-only browser test of the admin create form: the real view rendered by PHPUnit, headless Chromium (`playwright-core`), every request faked. `npm ci --prefix .tests/browser && npm test --prefix .tests/browser` (needs the PHPUnit harness installed, and once `npx --prefix .tests/browser playwright-core install chromium-headless-shell`) |
 | `.claude/CLAUDE.md` | Project instructions for Claude Code, and the record of what was tested and decided |
 | `.github/TODO.md` | Remaining work |
 

@@ -139,6 +139,64 @@ class ModpackEggTest extends TestCase
         $this->assertSame(1, substr_count($lookup, 'versionChanged();'));
     }
 
+    // ---- item 18: the selected-pack card ----------------------------------------------------------------------------
+
+    public function test_without_the_egg_the_page_has_no_create_form_or_card(): void
+    {
+        $this->actingAs($this->admin());
+        $this->get('/admin/extensions/modpackinstaller')->assertOk()
+            ->assertDontSee('id="mpi-search-block"', false)->assertDontSee('id="mpi-selected"', false)
+            ->assertDontSee('Change pack');
+    }
+
+    /**
+     * The form has the search block and the selected-pack card (name, authors, Minecraft version, loader, Change pack).
+     * With MPI_DUMP_VIEW=1 the rendered page is written to .tests/browser/out/admin.html for the browser test
+     * (.tests/browser/selected-pack.test.mjs), which runs this test first.
+     */
+    public function test_dump_admin_page_with_the_create_form(): void
+    {
+        $this->actingAs($this->admin());
+        $this->post('/admin/extensions/modpackinstaller', ['action' => 'import_egg'])->assertOk();
+        $html = $this->get('/admin/extensions/modpackinstaller')->assertOk()->getContent();
+        foreach (['mpi-search-block', 'mpi-q', 'mpi-results', 'mpi-selected', 'mpi-sel-name', 'mpi-sel-authors',
+            'mpi-sel-mc', 'mpi-sel-loader', 'mpi-sel-link', 'mpi-change', 'mpi-form', 'mpi-create-btn'] as $id) {
+            $this->assertSame(1, substr_count($html, 'id="' . $id . '"'), $id);
+        }
+        // The card is inside the form, so it shows exactly when the form shows; the search is outside it.
+        $this->assertGreaterThan(strpos($html, 'id="mpi-form"'), strpos($html, 'id="mpi-selected"'));
+        $this->assertLessThan(strpos($html, 'id="mpi-form"'), strpos($html, 'id="mpi-results"'));
+        if (getenv('MPI_DUMP_VIEW') === '1') {
+            $out = dirname(__DIR__) . '/browser/out';
+            @mkdir($out, 0777, true);
+            file_put_contents($out . '/admin.html', $html);
+        }
+    }
+
+    /** No JS runner in PHPUnit: the browser test checks the behaviour, these pin the key lines in the script. */
+    public function test_the_script_clears_and_hides_the_search_when_a_pack_is_selected(): void
+    {
+        $view = file_get_contents(dirname(__DIR__, 2) . '/admin/view.blade.php');
+        $select = self::fn($view, 'selectPack');
+        $this->assertStringContainsString("\$('mpi-q').value = '';", $select);
+        $this->assertStringContainsString("show('mpi-search-block', false);", $select);
+        $this->assertStringContainsString("state.pack = null;", self::fn($view, 'resetPack'));
+        $create = self::fn($view, 'create');
+        $guard = strpos($create, "if (!state.pack || state.busy || \$('mpi-search-block').style.display !== 'none' || \$('mpi-q').value.trim() !== '')");
+        $this->assertNotFalse($guard, 'create() must refuse without a selected pack or with search text present.');
+        $this->assertLessThan(strpos($create, "call('POST', '/create'"), $guard);
+        $this->assertStringContainsString('mod_id: state.pack.id', $create);
+    }
+
+    private static function fn(string $view, string $name): string
+    {
+        $start = strpos($view, 'function ' . $name . '(');
+        self::assertNotFalse($start, $name);
+        $end = strpos($view, "\n  function ", $start + 1);
+
+        return substr($view, $start, $end === false ? null : $end - $start);
+    }
+
     // ---- the shipped egg file -------------------------------------------------------------------------------------
 
     public function test_the_egg_file_is_a_valid_ptdl_v2_egg_with_our_images(): void
