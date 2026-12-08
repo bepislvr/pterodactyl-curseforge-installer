@@ -43,6 +43,7 @@ pack were re-run. See `.claude/CLAUDE.md` ("Live CurseForge run").
 | `app/WingsPackInstaller.php` | Has Wings pull the archive into the server root, extract it, then delete the archive |
 | `app/InstallException.php` | Download or extraction errors from Wings, shown to the user as `{"error": ...}` |
 | `routers/client.php` | Server-scoped routes |
+| `private/remove.sh`, `private/forget-settings.php` | Removal hook: on `blueprint -remove`, deletes the extension's own settings rows (the saved key). Runs as the web server user |
 | `dashboard/` | React page and `Components.yml` registration (this directory is `dashboard.components`) |
 | `.tests/` | Dev-only PHPUnit harness (`Http::fake()`, no network): `composer install -d .tests && .tests/vendor/bin/phpunit -c .tests/phpunit.xml` |
 | `.claude/CLAUDE.md` | Project instructions for Claude Code, and the record of what was tested and decided |
@@ -50,7 +51,7 @@ pack were re-run. See `.claude/CLAUDE.md` ("Live CurseForge run").
 
 The three dot folders are dev-only. `blueprint -export` skips top-level dot folders, so they are never in a
 `.blueprint` package, and no export hook or root script is needed. The package holds `admin/`, `app/`, `dashboard/`,
-`routers/`, `conf.yml`, `LICENSE`, `README.md` and `SECURITY.md`.
+`private/`, `routers/`, `conf.yml`, `LICENSE`, `README.md` and `SECURITY.md`.
 
 ## Install (dev)
 
@@ -72,8 +73,14 @@ memory; fixed in 1.13.0). Tested with Wings 1.13.6.
 
 **Press "Remove the saved key" on the admin page (Admin > Extensions > Modpack Installer) before you remove the
 extension.** Blueprint's `blueprint -remove modpackinstaller` deletes the extension's files, but not its rows in the
-panel's `settings` table, so the encrypted CurseForge API key would stay in the database. The CurseForge API terms
-require you to "promptly delete or destroy all copies of any API Key" when your access ends.
+panel's `settings` table. The CurseForge API terms require you to "promptly delete or destroy all copies of any API
+Key" when your access ends.
+
+The extension also ships a removal hook, `private/remove.sh`. Blueprint runs it only for `blueprint -remove`, as the
+web server user (not root), and it deletes this extension's own `settings` rows (keys starting with
+`modpackinstaller::`) through Blueprint's `dbForgetAll()`. It deletes no files. Rebuilds, updates and
+`blueprint -upgrade` do not run it. Blueprint lists the extension as using "extension scripts" because of this hook.
+Removing the key on the admin page first still matters: if the hook fails, the key stays.
 
 To check that the key is gone, query the panel database (the database is named `panel` in Pterodactyl's install
 guide; use yours):
@@ -191,8 +198,10 @@ What the extension does:
   it, so protect both and their backups. If `APP_KEY` changes, the admin page asks for the key again. A key saved by
   an older version (plain text) is encrypted the first time it is used or the admin page is opened.
 - Because the key is encrypted with the panel's `APP_KEY`, the panel's `.env` must not be readable by other local
-  users. Make it readable only by its owner and group, for example `chmod 640 /var/www/pterodactyl/.env`, owned by
-  the web server user that Pterodactyl's install guide uses for the panel files (`www-data`, `nginx` or `apache`).
+  users. Suggested: owner root, group the web server user, mode 640, so the panel reads it through the group:
+  `chown root:www-data /var/www/pterodactyl/.env && chmod 640 /var/www/pterodactyl/.env` (use `nginx` or `apache`
+  instead of `www-data` if that is your panel's user, as in Pterodactyl's install guide). The guide's
+  `chown -R www-data:www-data /var/www/pterodactyl/*` does not cover `.env`: the `*` skips files starting with a dot.
 - Uses one key per installation. No key ships with this extension. A key is personal: the terms say it "may not be
   shared with any third party".
 - Honours authors' distribution settings. If a project has third-party distribution switched off

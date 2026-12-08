@@ -324,15 +324,30 @@ versions are 1.13.5 and 1.13.6 only.
 - Removal hook that exists (READ): if `.blueprint/extensions/<id>/private/remove.sh` exists (the extension's
   `data.directory` is copied to `private/`), `remove.sh` runs it with `su "$WEBUSER"` (www-data on the test panel,
   `.blueprintrc`), **not as root**; there is no escalation flag for removal (install.sh has
-  `developerEscalateInstallScript` for `install.sh` only; `update.sh` also runs as the web user). Such a hook could
-  delete the rows by booting the panel's PHP as www-data. Not added: the owner decides (it reintroduces a shipped
-  shell script and `data.directory`). `blueprint -upgrade` deletes `.blueprint/extensions/*` without running any
-  removal hook (READ: no `remove.sh` reference in `scripts/commands/advanced/upgrade.sh`).
-- No test was added for the note: it would only test wording.
-- `.env` (RAN): `www-data www-data 644` on the test panel. Pterodactyl's install guide (READ,
+  `developerEscalateInstallScript` for `install.sh` only; `update.sh` also runs as the web user).
+- When it runs (READ): only `RemoveExtension` in `remove.sh` calls it, reached only through `blueprint -remove`
+  (`blueprint.sh:460`). `-build` runs `blueprint -add`, whose `install.sh` runs `update.sh` (not `remove.sh`) for an
+  installed extension. `-upgrade` does `rm -rf .blueprint` and runs the release's `scripts/updater/update.sh`
+  (READ on GitHub, `release/beta-2026-08`: copies files, checks Node), no extension hook. `-wipe` deletes only
+  `.blueprint/dev` and dist types.
+- Owner's decision 2026-12-08: use the hook, since it runs as the web user and only on removal. Added
+  `private/remove.sh` (one `php` call with an echo fallback) and `private/forget-settings.php`, which boots the panel
+  and calls Blueprint's own `dbForgetAll('modpackinstaller')` (READ: `BlueprintBaseLibrary.php:175`, deletes keys
+  `LIKE 'modpackinstaller::%'`). It prints record names only, has `--dry-run`, and does no file or shell operations.
+  `conf.yml` `data.directory: "private"`, `flags: ""` (no escalation). `RemovalHookTest` (7 tests, RAN) covers own
+  rows only (not `modpackinstallerx::` or other extensions), dry run, nothing to delete, no values printed, the shell
+  script's exact content, forbidden operations, and that `private/` holds only these two files. The README/admin
+  notes stay as the fallback. Not run on the panel (it would delete the key); `blueprint -query` would now show the
+  "extension scripts" warning (READ: `query.sh:36-40`).
+- No test was added for the note itself: it would only test wording.
+- Test counts: the full-suite assertion total fell from 3045 to 1920 with the new test class, while every class run
+  alone has the same count as before (RAN). Cause (READ): Laravel/Testbench add Mockery's expectation count, which
+  carries over between tests, to each test's assertions; the plain PHPUnit test class changes that carry-over.
+- `.env` (RAN): was `www-data www-data 644` on the test panel; `chmod 640` on 2026-12-08 with the owner's go-ahead (owner
+  unchanged). After it: `artisan --version` as www-data works, login page 200, pteroq active (RAN). Pterodactyl's install guide (READ,
   pterodactyl/documentation `content/docs/v1/panel/getting-started.mdx`) creates it with `cp .env.example .env` and
-  runs `chown -R www-data:www-data /var/www/pterodactyl/*`, which skips dotfiles, and sets no mode. README now asks
-  for `chmod 640`, owned by the web server user.
+  runs `chown -R www-data:www-data /var/www/pterodactyl/*`, which skips dotfiles, and sets no mode. README suggests
+  owner root, group the web server user, mode 640, and mentions the dotfile gap.
 - Rename: `conf.yml` `name`, admin heading and README title are "Modpack Installer". The server page title was
   already "Modpack Installer". Identifier, routes, classes, settings keys and the repository name are unchanged.
   Remaining "CurseForge" mentions are about the API, links, credits and the non-affiliation line.
