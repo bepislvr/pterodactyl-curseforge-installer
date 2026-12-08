@@ -809,6 +809,10 @@ servers 10 and 11 deleted with `ServerDeletionService` (both `offline` before), 
 `modpackinstaller::egg_id` row (only `api_key` left), and the two run states (`Cache::forget`). After snapshot identical
 to the before snapshot (`diff` empty, same md5). Wings volumes were not checked separately. The panel's `.blueprint/dev`
 holds a24a7de (later commits change docs only); `dev.bak-20261208-part3` is kept until the merge.
+Merged as PR #19 (squash, 3e0b33f, 2026-12-08). After the merge (RAN): main's tree equals the PR head;
+`dev.bak-20261208-part3` deleted (owner's go-ahead); `.blueprint/dev` (79 files) differs from main only in
+`.claude/CLAUDE.md` and `.github/TODO.md` (dev-only docs, not shipped), so no rebuild; branch `server-creation`
+deleted locally and on GitHub.
 The Range question is settled (part B: mediafilez.forgecdn.net answers 206 with Content-Range).
 
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
