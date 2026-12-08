@@ -340,6 +340,13 @@ versions are 1.13.5 and 1.13.6 only.
   notes stay as the fallback. Not run on the panel (it would delete the key); `blueprint -query` would now show the
   "extension scripts" warning (READ: `query.sh:36-40`).
 - No test was added for the note itself: it would only test wording.
+- Build on the test panel (RAN 2026-12-08, owner's go-ahead): `.blueprint/dev` backed up to
+  `/var/www/pterodactyl/.blueprint/dev.bak-20261208-part1`, replaced by `git archive 6a2077d`; no `tmp`/`lock`;
+  `blueprint -build` passed; `tsc --noEmit` shows only the 2 known stock errors; `.env` still 640 after Blueprint's
+  ownership reset; the installed `private/` holds `remove.sh` and `forget-settings.php` (the old `export.sh` leftover
+  is gone). Headless Chromium: admin page title "Pterodactyl - Modpack Installer", heading "Modpack Installer",
+  uninstall note shown. The server page could not be opened: the panel has no servers. Evidence instead: the built
+  `routes.ts` has `name: 'Modpack Installer'` and no built asset contains the old title (RAN). Later check: TODO item 17.
 - Test counts: the full-suite assertion total fell from 3045 to 1920 with the new test class, while every class run
   alone has the same count as before (RAN). Cause (READ): Laravel/Testbench add Mockery's expectation count, which
   carries over between tests, to each test's assertions; the plain PHPUnit test class changes that carry-over.
@@ -726,6 +733,18 @@ Done 2026-12-03:
   reporting on, Dependabot alerts on (0 open, 22 fixed), 0 advisories, no releases or tags, no workflows.
 
 ## Conventions
+
+Test panel rules (owner, 2026-12-08):
+- The test panel has no servers since 2026-12-08: the owner deleted "Forge Modpack" by accident, and "PR14 temp" and
+  allocation 25566 were the PR #14 check's planned cleanup. Allocation 25565 exists, unassigned. Create temp servers for
+  live checks only as a task describes, after asking.
+- "Confirm Forge Modpack is unchanged" means: compare the before and after panel snapshots.
+- Only one Claude session changes the test panel at a time. Before creating or deleting anything on the panel, check
+  that no other session is doing panel work, and tell the owner if one is.
+- Temp servers and allocations are deleted only by the exact IDs recorded when they were created; show the owner
+  those IDs before deleting.
+
+Code rules:
 
 - Never expose the API key to the browser. All CurseForge calls stay server-side.
 - Never pass user-supplied URLs to Wings. Only URLs returned by CurseForge on allowed hosts.
