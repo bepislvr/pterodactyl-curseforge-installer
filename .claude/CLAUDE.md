@@ -338,7 +338,10 @@ versions are 1.13.5 and 1.13.6 only.
   rows only (not `modpackinstallerx::` or other extensions), dry run, nothing to delete, no values printed, the shell
   script's exact content, forbidden operations, and that `private/` holds only these two files. The README/admin
   notes stay as the fallback. Not run on the panel (it would delete the key); `blueprint -query` would now show the
-  "extension scripts" warning (READ: `query.sh:36-40`).
+  "extension scripts" warning (READ: `query.sh:36-40`). The plain run was not done on the panel (it would delete the
+  key). Dry run on the panel (RAN 2026-12-08, owner's go-ahead, as www-data, filtered to the name line):
+  `modpackinstaller: would delete settings records: api_key`. `RemovalHookTest` also runs the real script as its own
+  PHP process in a fake panel folder with and without `--dry-run` (8 tests; breaking the flag fails it, RAN).
 - No test was added for the note itself: it would only test wording.
 - Build on the test panel (RAN 2026-12-08, owner's go-ahead): `.blueprint/dev` backed up to
   `/var/www/pterodactyl/.blueprint/dev.bak-20261208-part1`, replaced by `git archive 6a2077d`; no `tmp`/`lock`;
