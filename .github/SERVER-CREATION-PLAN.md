@@ -543,8 +543,11 @@ The owner's Part 3 prompt settled the open points; the code is the reference (`a
   CurseForge lookup (2 calls + CDN HEADs), then the archive's file list (1 or 2 CDN Range requests), then the pack-type
   rules, then creation. No server exists until all have passed.
 - **Manifest detection before creation**: the zip central directory is read with Range requests (`bytes=-65557`, then
-  the directory if it starts earlier; ZIP64 handled; 4 MiB cap). A CDN that does not answer 206 means refusal ("cannot
-  be checked"). Whether mediafilez.forgecdn.net answers Range requests is **not yet confirmed live**.
+  the directory if it starts earlier; ZIP64 handled; caps of 4 MiB directory and 100,000 entries). Only a manifest this
+  read confirms refuses. Changed 2026-12-08 (owner): any other failure (no 206, unreadable or too large archive, network
+  error) does not refuse; the 202 answer carries `contentsChecked: false` and a `contentsNote` the form shows, the run
+  state keeps `contentsChecked`, and after the install the run checks the new server's root: a root `manifest.json` file
+  without a start script (folders do not count) ends the run as failed and deletable, with the start script untouched.
 - **Bootstrap**: `fileLength` under 1 MiB needs `confirm_bootstrap`; the first attempt answers 422 with
   `needsBootstrapConfirm` and the page shows the checkbox.
 - **Server data**: name typed by the admin, description our fixed line, `external_id` null, `START_SCRIPT` empty,

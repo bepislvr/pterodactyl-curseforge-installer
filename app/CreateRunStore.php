@@ -30,7 +30,7 @@ class CreateRunStore
     public const STALE_SECONDS_EXTRACTING = InstallJobStore::STALE_SECONDS_EXTRACTING;
 
     private const KEYS = ['id', 'state', 'step', 'percent', 'message', 'warnings', 'serverId', 'serverIdentifier',
-        'image', 'startScript', 'deletable', 'startedAt', 'updatedAt', 'locks'];
+        'image', 'startScript', 'deletable', 'contentsChecked', 'startedAt', 'updatedAt', 'locks'];
 
     private const LOCK_NAME = '/^modpackinstaller:install-(lock:[0-9a-f-]{36}|slot:\d{1,2})$/';
 
@@ -53,13 +53,14 @@ class CreateRunStore
     }
 
     /** @param list<array{0:string,1:string}> $locks */
-    public function start(string $runId, int $serverId, string $identifier, string $image, array $locks): void
+    public function start(string $runId, int $serverId, string $identifier, string $image, array $locks, bool $contentsChecked = true): void
     {
         $now = ($this->now)();
         $this->write($runId, [
             'id' => $runId, 'state' => self::RUNNING, 'step' => 'waiting_for_egg_install', 'percent' => null,
             'message' => null, 'warnings' => [], 'serverId' => $serverId, 'serverIdentifier' => $identifier,
-            'image' => $image, 'startScript' => null, 'deletable' => false, 'startedAt' => $now, 'updatedAt' => $now,
+            'image' => $image, 'startScript' => null, 'deletable' => false, 'contentsChecked' => $contentsChecked,
+            'startedAt' => $now, 'updatedAt' => $now,
             'locks' => array_values(array_filter($locks, static fn ($l) => is_array($l) && count($l) === 2
                 && is_string($l[0]) && preg_match(self::LOCK_NAME, $l[0]) && is_string($l[1]) && $l[1] !== '')),
         ], self::RUNNING_TTL);

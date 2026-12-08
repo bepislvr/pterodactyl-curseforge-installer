@@ -106,7 +106,7 @@ class AdminCreateController extends Controller
         }
 
         return self::json(array_intersect_key($state, array_flip(['id', 'state', 'step', 'percent', 'message', 'warnings',
-            'serverId', 'serverIdentifier', 'image', 'startScript', 'deletable', 'startedAt'])));
+            'serverId', 'serverIdentifier', 'image', 'startScript', 'deletable', 'contentsChecked', 'startedAt'])));
     }
 
     public function deleteServer(Request $request, string $run): JsonResponse

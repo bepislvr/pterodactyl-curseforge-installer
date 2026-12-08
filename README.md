@@ -47,7 +47,9 @@ Modpack Installer). Normal users never see this; the endpoints carry the panel's
 3. **Checks before anything is created**: the allocation must be on the chosen node and free; the pack must have a
    server pack and allow third-party downloads; the archive's file list is read from CurseForge's CDN (HTTP Range
    requests for the zip directory only) and a pack in CurseForge's client format (a root `manifest.json` and no start
-   script) is refused. A very small pack (under 1 MiB, a starter that downloads the real server from other websites on
+   script) is refused. If the list cannot be read (the CDN ignores Range requests, a network error, an archive the
+   reader does not handle), the server is created anyway, the form says the pack could not be checked up front, and the
+   check after the install decides: a client-format pack then ends the run as failed with the delete button. A very small pack (under 1 MiB, a starter that downloads the real server from other websites on
    first start) needs a ticked confirmation.
 4. **The run**: the server is created with the panel's own service, the panel's (empty) egg install runs and the run
    waits for it (up to 15 minutes; a failed egg install stops the run), then the pack is installed as on the server page
@@ -232,8 +234,8 @@ results' "server pack" badge misses a pack that has one.
   `.cmd`), or when the archive is under 1 MiB. Both are guesses: the root check also sees files that were there
   before the install, and a pack extracted into a subfolder is not looked into.
 - Admin server creation counts against the same cap of 2 installs, and holds its PHP-FPM worker for the egg install
-  wait as well (up to 15 minutes more). The archive's file list is read with HTTP Range requests; if the CDN does not
-  answer them, the pack is refused before a server is created. The loader and Java checks use the `gameVersions` of
+  wait as well (up to 15 minutes more). The archive's file list is read with HTTP Range requests (ZIP64 included, up
+  to 100,000 entries and a 4 MiB directory); if that fails for any reason, the pack is checked after the install instead. The loader and Java checks use the `gameVersions` of
   the pack's main file, as CurseForge lists it next to the server pack.
 - Each install keeps one PHP-FPM worker busy for the whole download and extraction (up to 15 minutes). PHP-FPM's
   default pool (`pm.max_children = 5` on Ubuntu/Debian) is shared with the rest of the panel, so the extension runs at

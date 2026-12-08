@@ -205,7 +205,7 @@
   var base = '/extensions/modpackinstaller/admin';
   var token = @json(csrf_token());
   var $ = function (id) { return document.getElementById(id); };
-  var state = { pack: null, versions: [], nodes: [], run: null, timer: null };
+  var state = { pack: null, versions: [], nodes: [], run: null, note: null, timer: null };
 
   function call(method, path, body) {
     return fetch(base + path, {
@@ -226,7 +226,13 @@
   function el(tag, text, cls) { var e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
   function option(value, text) { var o = el('option', text); o.value = value; return o; }
   function show(id, on) { $(id).style.display = on ? '' : 'none'; }
-  function status(text, cls) { var s = $('mpi-status'); s.textContent = ''; if (text) s.appendChild(el('p', text, cls || '')); return s; }
+  function status(text, cls) {
+    var s = $('mpi-status'); s.textContent = '';
+    if (text) s.appendChild(el('p', text, cls || ''));
+    // Shown for the whole run when the pack's contents could not be checked before the server was created.
+    if (state.run && state.note) s.appendChild(el('p', state.note, 'text-warning'));
+    return s;
+  }
 
   function loadOptions() {
     return call('GET', '/options').then(function (o) {
@@ -300,9 +306,10 @@
       image: $('mpi-image').value, confirm_bootstrap: $('mpi-bootstrap').checked,
     };
     if (!window.confirm('Create the server "' + body.name + '" and install the pack into it? It will not be started.')) return;
+    state.run = null; state.note = null; show('mpi-delete', false);
     $('mpi-create-btn').disabled = true; status('Checking the pack and creating the server...');
     call('POST', '/create', body).then(function (r) {
-      state.run = r.runId; show('mpi-form', false); poll();
+      state.run = r.runId; state.note = r.contentsNote || null; show('mpi-form', false); poll();
     }).catch(function (e) {
       $('mpi-create-btn').disabled = false;
       if (e.data && e.data.needsBootstrapConfirm) show('mpi-bootstrap-box', true);

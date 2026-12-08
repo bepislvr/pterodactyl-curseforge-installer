@@ -22,6 +22,9 @@ class ZipListing
     /** A larger central directory is not read (about 40,000 entries; real server packs have a few thousand). */
     public const MAX_DIRECTORY_BYTES = 4 * 1024 * 1024;
 
+    /** More entries than this are not listed (each needs at least 46 bytes of directory). */
+    public const MAX_ENTRIES = 100000;
+
     /**
      * Every entry name in the archive (folders end in "/").
      *
@@ -38,8 +41,16 @@ class ZipListing
         [$tail, $total] = $this->fetch($url, 'bytes=-' . self::TAIL_BYTES);
         $tailStart = $total - strlen($tail);
 
-        $eocd = strrpos($tail, "PK\x05\x06");
-        if ($eocd === false || strlen($tail) - $eocd < 22) {
+        // The end record is the last one whose comment length reaches exactly to the end of the file; an earlier
+        // match could be the same 4 bytes inside the archive comment.
+        $eocd = false;
+        for ($at = strrpos($tail, "PK\x05\x06"); $at !== false; $at = $at > 0 ? strrpos(substr($tail, 0, $at), "PK\x05\x06") : false) {
+            if (strlen($tail) - $at >= 22 && unpack('v', substr($tail, $at + 20, 2))[1] === strlen($tail) - $at - 22) {
+                $eocd = $at;
+                break;
+            }
+        }
+        if ($eocd === false) {
             throw new InstallException('The server pack is not a readable zip archive.');
         }
         $rec = unpack('vdisk/vcdDisk/vdiskEntries/ventries/VcdSize/VcdOffset', substr($tail, $eocd + 4, 16));
@@ -65,7 +76,7 @@ class ZipListing
             $cdOffset = self::uint64(substr($z64, 48, 8));
         }
 
-        if ($cdSize > self::MAX_DIRECTORY_BYTES || $cdOffset + $cdSize > $total) {
+        if ($entries > self::MAX_ENTRIES || $cdSize > self::MAX_DIRECTORY_BYTES || $cdOffset + $cdSize > $total) {
             throw new InstallException('The server pack\'s file list is too large to check.');
         }
 

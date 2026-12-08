@@ -169,15 +169,79 @@ class ServerCreationTest extends ControllerTestCase
         $this->assertCount(1, $this->panel->created);
     }
 
-    public function test_an_unreadable_archive_listing_refuses_without_creating(): void
+    public function test_an_unreadable_archive_listing_does_not_refuse_and_says_so(): void
     {
         $this->fakeInstallable([], ['fileLength' => 5_000_000]);
+        foreach ([
+            new InstallException('The CurseForge download server did not allow checking the pack\'s contents (HTTP 200), so it cannot be checked before creating the server. Nothing was created.'),
+            new InstallException('The server pack\'s file list is too large to check.'),
+            new InstallException('The server pack is not a readable zip archive.'),
+            new \RuntimeException('anything else'),
+        ] as $i => $failure) {
+            $this->zip->fail = $failure;
+            [$status, $body] = $this->creation()->start(self::input());
+
+            $this->assertSame(202, $status, "case $i");
+            $this->assertFalse($body['contentsChecked']);
+            $this->assertStringContainsString('could not be checked before creating the server', $body['contentsNote']);
+            $this->assertStringContainsString('offers to delete the server', $body['contentsNote']);
+            $run = $this->runs->get($body['runId']);
+            $this->assertFalse($run['contentsChecked']);
+            $this->assertSame('done', $run['state'], 'A runnable pack still finishes normally.');
+            $this->panel->allocations[10]['server_id'] = null;
+        }
+        $this->assertStringContainsString('(unexpected error)', $body['contentsNote']);
+        $this->assertCount(4, $this->panel->created);
+    }
+
+    public function test_an_unchecked_manifest_pack_is_caught_after_the_install_and_offered_for_deletion(): void
+    {
+        $this->fakeInstallable([], ['fileLength' => 184_729_659]);
         $this->zip->fail = new InstallException('The server pack is not a readable zip archive.');
+        $this->installer->root = [
+            ['name' => 'manifest.json', 'file' => true, 'directory' => false],
+            ['name' => 'modlist.html', 'file' => true, 'directory' => false],
+            ['name' => 'overrides', 'file' => false, 'directory' => true],
+        ];
+        $this->installer->warnings = ['The server root has a manifest.json file but no start script (.sh, .bat or .cmd).'];
 
         [$status, $body] = $this->creation()->start(self::input());
-        $this->assertSame(422, $status);
-        $this->assertSame('The server pack is not a readable zip archive. No server was created.', $body['error']);
-        $this->assertSame([], $this->panel->created);
+        $this->assertSame(202, $status);
+        $run = $this->runs->get($body['runId']);
+
+        $this->assertSame('failed', $run['state']);
+        $this->assertTrue($run['deletable']);
+        $this->assertStringContainsString('it is in CurseForge\'s client format', $run['message']);
+        $this->assertStringContainsString('delete it below', $run['message']);
+        $this->assertNull($run['startScript']);
+        $this->assertSame([], $this->panel->startScripts);
+        $this->assertSame([], $this->panel->deleted, 'Never deleted automatically.');
+        $this->assertLocksFree(101);
+
+        [$status] = $this->creation()->deleteServer($body['runId'], 'My server');
+        $this->assertSame(200, $status);
+        $this->assertSame([101], $this->panel->deleted);
+    }
+
+    public function test_a_folder_named_like_a_script_does_not_hide_a_manifest_pack(): void
+    {
+        $this->fakeInstallable([], ['fileLength' => 5_000_000]);
+        $this->zip->fail = new InstallException('x');
+        $this->installer->root = [['name' => 'manifest.json', 'file' => true, 'directory' => false], ['name' => 'start.sh', 'file' => false, 'directory' => true]];
+
+        [, $body] = $this->creation()->start(self::input());
+        $this->assertSame('failed', $this->runs->get($body['runId'])['state']);
+    }
+
+    public function test_a_manifest_next_to_a_start_script_after_the_install_is_fine(): void
+    {
+        $this->fakeInstallable([], ['fileLength' => 5_000_000]);
+        $this->zip->fail = new InstallException('x');
+        $this->installer->root = [['name' => 'manifest.json', 'file' => true], ['name' => 'startserver.sh', 'file' => true]];
+
+        [, $body] = $this->creation()->start(self::input());
+        $run = $this->runs->get($body['runId']);
+        $this->assertSame(['done', 'startserver.sh'], [$run['state'], $run['startScript']]);
     }
 
     public function test_a_bootstrap_pack_needs_the_admins_confirmation(): void
@@ -240,7 +304,9 @@ class ServerCreationTest extends ControllerTestCase
         $this->assertSame('ghcr.io/pterodactyl/yolks:java_21', $data['image']);
         $this->assertFalse($data['start_on_completion']);
         $this->assertSame([6144, 20480, 0], [$data['memory'], $data['disk'], $data['cpu']]);
-        $this->assertSame(['status' => 'started', 'runId' => $body['runId'], 'serverId' => 101, 'serverIdentifier' => '00000000'], $body);
+        $this->assertSame(['status' => 'started', 'runId' => $body['runId'], 'serverId' => 101, 'serverIdentifier' => '00000000',
+            'contentsChecked' => true, 'contentsNote' => null], $body);
+        $this->assertTrue($this->runs->get($body['runId'])['contentsChecked']);
     }
 
     public function test_the_egg_install_runs_and_the_server_is_never_started(): void
@@ -485,7 +551,9 @@ class ServerCreationTest extends ControllerTestCase
 
     private function assertLocksFree(int $serverId): void
     {
-        $this->assertTrue(Cache::lock('modpackinstaller:install-lock:' . $this->panel->servers[$serverId]['uuid'], 1)->get(), 'server lock free');
+        $server = Cache::lock('modpackinstaller:install-lock:' . $this->panel->servers[$serverId]['uuid'], 1);
+        $this->assertTrue($server->get(), 'server lock free');
+        $server->release();
         for ($i = 0; $i < ModpackInstallerController::MAX_CONCURRENT_INSTALLS; $i++) {
             $lock = Cache::lock(ModpackInstallerController::installSlotKey($i), 1);
             $this->assertTrue($lock->get(), "slot $i free");

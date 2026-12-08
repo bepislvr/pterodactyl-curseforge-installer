@@ -748,20 +748,30 @@ What changed:
   Part 2 install, start script detection (`StartScriptDetector`; one = set via `StartupModificationService` at admin
   level, none/several = left empty with a message). Never starts the server, never touches the EULA. A failed run keeps
   the server; `deleteServer()` needs a failed run and the typed name.
-- Egg `app/eggs/modpack-server.json` ("Modpack server pack", 6 yolks images, `bash ./{{START_SCRIPT}}`).
+- Range read failure (owner, 2026-12-08): only a manifest confirmed by the Range read refuses. Any other failure
+  creates the server with `contentsChecked: false` and a note on the form; after the install, a root `manifest.json`
+  without a start script fails the run (deletable, start script untouched). ZIP64 (READ + tests): the reader follows the
+  ZIP64 locator and end record when the classic end record holds 0xFFFF / 0xFFFFFFFF; more than 100,000 entries or a
+  directory over 4 MiB, a ZIP64 marker without its records, or a garbled end record throw, so they take the "could not
+  be checked" path. The end record is the last signature whose comment length reaches the file's end.
+- Egg `app/eggs/modpack-server.json` ("Modpack server pack", 6 yolks images, `bash ./{{START_SCRIPT}}`; install
+  container `ghcr.io/pterodactyl/installers:alpine`, the same as the stock Minecraft eggs).
 - Server page: `/resolve` versions gain `fitWarnings[]` (loader vs egg name, Minecraft version vs Java image), shown
   under the version select; never blocks, never stored.
 - Shared cap: creation takes the same 2 panel-wide slots as server-page installs.
 
-Tests (RAN): 460 tests, 4105 assertions. New: `ServerCreationTest` (29), `AdminRoutesTest` (7), `ModpackEggTest` (8),
-`PackChecksTest` (23), `ZipListingTest` (9, real zips through a fake Range-capable CDN), `FitWarningsTest` (3),
+Tests (RAN): 468 tests, 4178 assertions after the Range change (460 before it). New: `ServerCreationTest` (32), `AdminRoutesTest` (7), `ModpackEggTest` (8),
+`PackChecksTest` (23), `ZipListingTest` (14, real zips and hand-made ZIP64 through a fake Range-capable CDN), `FitWarningsTest` (3),
 `TermsComplianceTest` +4 (server data, run state, status answer and refusals hold no canary; detector self-test).
 Test doubles: `FakePanel`, `FakeZipListing`, middleware stubs. 31 deliberate breakages (allocation checks, pack-type
 rules, server name/description from the pack, install_failed, deadline, automatic delete, delete without name or for a
 good run, scrub, locks, two start scripts, skip_scripts, image list, route middleware, a route outside the group,
 controller guard, egg import on page load / duplicate / for non-root, extra run field, stale detection, fit warning,
 Java table, 200 instead of 206, zip host check, scripts in folders, user-editable variable, unshared cap) are each
-caught; the 200-instead-of-206 one only after adding a test with a bogus Content-Range.
+caught; the 200-instead-of-206 one only after adding a test with a bogus Content-Range. Eight more for the Range change
+(unchecked pack refused again, no after-install manifest check, such a run not deletable, folders read as files,
+`contentsChecked` always true, ZIP64 ignored, no entry cap, no comment-length check) are each caught, the last two only
+after a folder-named-`start.sh` test and a hand-built comment (libzip refuses a comment holding the signature).
 
 Not yet done: `blueprint -build` and `tsc` on the test panel, whether mediafilez.forgecdn.net answers Range requests,
 and the live check (egg import, SkyFactory 4 and Craftoria through the browser, cleanup). All wait for the owner's

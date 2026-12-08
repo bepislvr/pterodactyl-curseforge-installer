@@ -128,6 +128,76 @@ class ZipListingTest extends TestCase
         }
     }
 
+    /**
+     * Turns a small zip into ZIP64 form, as writers do for archives over 4 GiB or 65,535 entries: the end record's
+     * fields are set to their "see ZIP64" values, and a ZIP64 end record and locator come before it.
+     */
+    private static function toZip64(string $zip): string
+    {
+        $eocd = strrpos($zip, "PK\x05\x06");
+        $r = unpack('vdisk/vcdDisk/vdiskEntries/ventries/VcdSize/VcdOffset', substr($zip, $eocd + 4, 16));
+        $z64At = $eocd;
+        $p64 = fn (int $v) => pack('VV', $v & 0xFFFFFFFF, $v >> 32);
+        $z64 = "PK\x06\x06" . $p64(44) . pack('vv', 45, 45) . pack('VV', 0, 0)
+            . $p64($r['entries']) . $p64($r['entries']) . $p64($r['cdSize']) . $p64($r['cdOffset']);
+        $locator = "PK\x06\x07" . pack('V', 0) . $p64($z64At) . pack('V', 1);
+        $end = "PK\x05\x06" . pack('vvvvVVv', 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0);
+
+        return substr($zip, 0, $eocd) . $z64 . $locator . $end;
+    }
+
+    public function test_zip64_archives_are_read(): void
+    {
+        $this->serve(self::toZip64(self::zip(['manifest.json' => '{}', 'overrides/' => '', 'overrides/a.txt' => 'a'])));
+        $names = (new ZipListing())->names(self::URL);
+        $this->assertEqualsCanonicalizing(['manifest.json', 'overrides/', 'overrides/a.txt'], $names);
+        $this->assertTrue(ZipListing::classify($names)['manifestFormat']);
+    }
+
+    public function test_zip64_with_the_directory_before_the_tail(): void
+    {
+        $files = ['ServerStart.sh' => 'x'];
+        for ($i = 0; $i < 30; $i++) {
+            $files["mods/m$i.jar"] = random_bytes(4096);
+        }
+        for ($i = 0; $i < 1500; $i++) {
+            $files["config/some/long/folder/name/c$i.toml"] = random_bytes(32);
+        }
+        $this->serve(self::toZip64(self::zip($files)));
+        $this->assertCount(1531, (new ZipListing())->names(self::URL));
+        $this->assertCount(2, $this->ranges);
+    }
+
+    public function test_a_zip64_marker_without_its_records_is_unreadable_not_a_wrong_answer(): void
+    {
+        $zip = self::zip(['manifest.json' => '{}']);
+        $eocd = strrpos($zip, "PK\x05\x06");
+        $this->serve(substr($zip, 0, $eocd) . "PK\x05\x06" . pack('vvvvVVv', 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0));
+        $this->expectExceptionMessage('The server pack is not a readable zip archive.');
+        (new ZipListing())->names(self::URL);
+    }
+
+    public function test_more_entries_than_the_cap_is_unreadable_not_a_wrong_answer(): void
+    {
+        $zip = self::toZip64(self::zip(['a.sh' => 'x']));
+        // Claim 200,000 entries in the ZIP64 end record.
+        $at = strrpos($zip, "PK\x06\x06");
+        $zip = substr_replace($zip, pack('VV', 200000, 0) . pack('VV', 200000, 0), $at + 24, 16);
+        $this->serve($zip);
+        $this->expectExceptionMessage('too large to check');
+        (new ZipListing())->names(self::URL);
+    }
+
+    public function test_an_end_record_signature_inside_the_comment_is_skipped(): void
+    {
+        // Written by hand: libzip refuses such a comment, but other zip writers do not.
+        $zip = self::zip(['run.sh' => 'x']);
+        $comment = 'abc' . "PK\x05\x06" . str_repeat('A', 18) . 'tail';
+        $zip = substr($zip, 0, -2) . pack('v', strlen($comment)) . $comment;
+        $this->serve($zip);
+        $this->assertSame(['run.sh'], (new ZipListing())->names(self::URL));
+    }
+
     public function test_a_200_answer_is_refused_even_with_a_content_range(): void
     {
         $zip = self::zip(['run.sh' => 'x']);

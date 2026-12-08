@@ -9,7 +9,7 @@ use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ZipListing;
 class FakeZipListing extends ZipListing
 {
     public array $names = ['startserver.sh', 'server-setup-config.yaml', 'README.md'];
-    public ?InstallException $fail = null;
+    public ?\Throwable $fail = null;
     /** @var list<string> */
     public array $urls = [];
 

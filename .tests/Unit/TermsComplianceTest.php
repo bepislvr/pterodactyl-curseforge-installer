@@ -707,7 +707,7 @@ class TermsComplianceTest extends TestCase
 
     /** The only fields a creation run may hold. */
     private const RUN_FIELDS = ['id', 'state', 'step', 'percent', 'message', 'warnings', 'serverId', 'serverIdentifier',
-        'image', 'startScript', 'deletable', 'startedAt', 'updatedAt', 'locks'];
+        'image', 'startScript', 'deletable', 'contentsChecked', 'startedAt', 'updatedAt', 'locks'];
 
     private function assertCleanCreateRun(mixed $value): void
     {

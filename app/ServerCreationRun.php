@@ -117,11 +117,18 @@ class ServerCreationRun
             return [422, ['error' => 'Refusing to download from an unexpected location: ' . CurseForgeClient::describeUrl($download['url'])], false];
         }
 
-        // Read the archive's file list before anything is created (owner's decision: manifest packs are refused here).
+        // Read the archive's file list before anything is created. Only a manifest confirmed by this read refuses
+        // (owner's decision, 2026-12-08). If the list cannot be read (no Range support, an archive this reader does not
+        // handle, a network error), creation goes ahead and the check after the install decides instead.
+        $contentsNote = null;
         try {
             $kind = ZipListing::classify($this->zip->names($download['url']));
-        } catch (InstallException $e) {
-            return [422, ['error' => $e->getMessage() . ' No server was created.'], false];
+        } catch (\Throwable $e) {
+            $kind = ['manifestFormat' => false, 'rootStartScripts' => 0];
+            $contentsNote = 'The pack\'s contents could not be checked before creating the server ('
+                . ($e instanceof InstallException ? rtrim($e->getMessage(), '.') : 'unexpected error') . '). They are '
+                . 'checked after the install instead: if the pack turns out to be in CurseForge\'s client format, the '
+                . 'run says so and offers to delete the server.';
         }
         if ($kind['manifestFormat']) {
             return [422, ['error' => 'This server pack is in CurseForge\'s client format (a manifest.json and no start script): it ' .
@@ -177,7 +184,7 @@ class ServerCreationRun
         $lock->get();
 
         $runId = bin2hex(random_bytes(8));
-        $this->runs->start($runId, $server['id'], $server['identifier'], $in['image'], [[$lockName, $lock->owner()], [$slotName, $slot->owner()]]);
+        $this->runs->start($runId, $server['id'], $server['identifier'], $in['image'], [[$lockName, $lock->owner()], [$slotName, $slot->owner()]], $contentsNote === null);
 
         $url = $download['url'];
         $fileName = basename($download['fileName']);
@@ -186,7 +193,8 @@ class ServerCreationRun
             $this->job($runId, $server['id'], $url, $fileName, $size, $lock, $slot);
         });
 
-        return [202, ['status' => 'started', 'runId' => $runId, 'serverId' => $server['id'], 'serverIdentifier' => $server['identifier']], true];
+        return [202, ['status' => 'started', 'runId' => $runId, 'serverId' => $server['id'], 'serverIdentifier' => $server['identifier'],
+            'contentsChecked' => $contentsNote === null, 'contentsNote' => $contentsNote], true];
     }
 
     /** After the response. Stores only our own values; every message is scrubbed of the URL and file name. */
@@ -211,7 +219,17 @@ class ServerCreationRun
                 fn (string $step, ?int $percent) => $this->runs->progress($runId, $step, $percent));
 
             $this->runs->progress($runId, 'configuring', null);
-            $candidates = StartScriptDetector::candidates($this->installer->rootEntries($server));
+            $root = $this->installer->rootEntries($server);
+            // The check after the install (as in PR #12), on the new server's root: a client-format pack is a failed
+            // run, with the delete button, and the start script variable is not touched.
+            if (ZipListing::classify(self::rootNames($root))['manifestFormat']) {
+                $this->runs->finish($runId, false, 'The pack was installed, but it is in CurseForge\'s client format: the ' .
+                    'server root has a manifest.json and no start script, so the server will not start from it. The server ' .
+                    'was kept and not started; delete it below, or set it up by hand.', array_map($clean, $warnings), null, true);
+
+                return;
+            }
+            $candidates = StartScriptDetector::candidates($root);
             if (count($candidates) === 1) {
                 $this->panel->setStartScript($serverId, $candidates[0]);
                 $message = sprintf('Done. The start script variable was set to %s. The server was not started: check it, then ' .
@@ -234,6 +252,20 @@ class ServerCreationRun
             $slot->release();
             $lock->release();
         }
+    }
+
+    /** Root entry names as ZipListing::classify() reads them: folders end in "/". @return list<string> */
+    private static function rootNames(array $entries): array
+    {
+        $names = [];
+        foreach ($entries as $entry) {
+            if (is_array($entry) && is_string($entry['name'] ?? null)) {
+                $folder = ($entry['directory'] ?? false) === true || ($entry['file'] ?? true) === false;
+                $names[] = $entry['name'] . ($folder ? '/' : '');
+            }
+        }
+
+        return $names;
     }
 
     /** Polls the server row until the egg install has finished. */
