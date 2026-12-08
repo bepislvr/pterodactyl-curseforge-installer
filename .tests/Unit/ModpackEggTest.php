@@ -124,6 +124,21 @@ class ModpackEggTest extends TestCase
         $this->assertSame([], $this->panel->imports);
     }
 
+    /**
+     * The proposed image must be selected after the image list is filled (live check 2026-12-08: selecting it first left
+     * Java 25, the list's first entry, selected while the hint said Java 21). No JS test runner: checks the order in the
+     * page's script.
+     */
+    public function test_the_form_selects_the_proposed_image_after_filling_the_image_list(): void
+    {
+        $view = file_get_contents(dirname(__DIR__, 2) . '/admin/view.blade.php');
+        $lookup = substr($view, strpos($view, 'function lookup('), strpos($view, 'function versionChanged(') - strpos($view, 'function lookup('));
+        $this->assertNotFalse(strpos($lookup, 'return loadOptions();'));
+        $this->assertGreaterThan(strpos($lookup, 'return loadOptions();'), strpos($lookup, 'versionChanged();'),
+            'versionChanged() must run after loadOptions() has filled the image list.');
+        $this->assertSame(1, substr_count($lookup, 'versionChanged();'));
+    }
+
     // ---- the shipped egg file -------------------------------------------------------------------------------------
 
     public function test_the_egg_file_is_a_valid_ptdl_v2_egg_with_our_images(): void

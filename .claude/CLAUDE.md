@@ -780,7 +780,15 @@ caught; the 200-instead-of-206 one only after adding a test with a bogus Content
 `contentsChecked` always true, ZIP64 ignored, no entry cap, no comment-length check) are each caught, the last two only
 after a folder-named-`start.sh` test and a hand-built comment (libzip refuses a comment holding the signature).
 
-Not yet done: `blueprint -build` and `tsc` on the test panel, whether mediafilez.forgecdn.net answers Range requests,
+Live check, first part (RAN 2026-12-08, build b6c8774): before snapshot (node 2, 14 eggs, 0 servers, allocation 2 =
+25565 only, 1 settings row); allocation 10 (25566) created; "Import egg" made egg 15 in the Minecraft nest (alert
+shown, button became "Update egg"); Tensura Neo Otherworld refused with 422 "client format ... No server was created."
+after 0.9 s, and afterwards no P3 server, allocations 2 and 10 free, no `modpackinstaller:*` key in Redis. Found: the
+form selected `java_25` while its hint proposed `java_21`, because `lookup()` called `versionChanged()` before
+`loadOptions()` rebuilt the image list. Stopped before creating servers; fixed in the view (order swapped) with a
+source-order test that fails on the old view (RAN). Needs a rebuild before the creations.
+
+Not yet done (before the live check): `blueprint -build` and `tsc` on the test panel, whether mediafilez.forgecdn.net answers Range requests,
 and the live check (egg import, SkyFactory 4 and Craftoria through the browser, cleanup). All wait for the owner's
 go-ahead. INFERRED expectations for the live check: SkyFactory 4 (1.12.2) proposes Java 8 and `ServerStart.sh`;
 Craftoria (1.21.1) proposes Java 21, needs the bootstrap confirmation, and `startserver.sh`.

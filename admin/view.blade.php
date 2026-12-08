@@ -281,9 +281,12 @@
       $('mpi-pack').textContent = r.modpack.name;
       var v = $('mpi-version'); v.textContent = '';
       r.versions.forEach(function (x) { v.appendChild(option(x.serverPackFileId, x.displayName + ' (' + x.gameVersions.join(', ') + ')')); });
-      versionChanged();
       return loadOptions();
-    }).then(function () { if (state.pack) show('mpi-form', true); })
+    }).then(function () {
+      // After loadOptions(): it rebuilds the image list, which would drop a selection made before it.
+      versionChanged();
+      if (state.pack) show('mpi-form', true);
+    })
       .catch(function (e) { status(e.message, 'text-danger'); });
   }
   function versionChanged() {
