@@ -306,6 +306,11 @@ Fixed Wings versions per the GitHub advisories:
   README used to cite it as the reason for Wings 1.12.3+, which was wrong.
 - CVE-2026-52855 / GHSA-pfvc-3p5h-x7h6 (critical; node secrets exposed through egg config-file templating): Wings 1.12.3.
 - CVE-2026-52856 / GHSA-ghrq-5wpp-hxx5 (high; SFTP handshake denial of service): Wings 1.13.0.
+- CVE-2026-52857 / GHSA-q6hh-gp44-4hcm (medium; parsed config files can make Wings run out of memory): Wings 1.13.0.
+  Added to the README list on 2026-12-08 (owner's decision).
+- Re-checked 2026-12-08 against the repository advisories (RAN: `gh api repos/pterodactyl/wings/security-advisories`
+  and, for CVE-2026-54593, `repos/pterodactyl/panel/security-advisories`). All four match. Quirk: the 52855 advisory
+  gives the vulnerable range as "< 1.12.2" but the patched version as 1.12.3.
 Owner decided 2026-12-08: the README requires Wings 1.13.0+. None of these is in the extension's own code path; tested
 versions are 1.13.5 and 1.13.6 only.
 
@@ -325,6 +330,40 @@ From the 2026-12-07 report on issue #4 (Low findings):
   placeholder. Checked by reading (no JS test runner).
 - The report's two Medium findings (terms date check and PHPUnit/composer audit could not run) are about the scheduled
   run's own permissions and network, not the code.
+
+Pre-merge check of PR #14 (head 4c9ab33), 2026-12-08:
+| Step | Result | Evidence |
+|---|---|---|
+| Head and diff | 4c9ab33; 6 files, +152/-9 | RAN |
+| PHPUnit, clean worktree | 325 tests, 3045 assertions pass; `TermsComplianceTest` + `InstallNoStoreTest` 23 pass; `composer audit --locked -d .tests`: no advisories | RAN |
+| Break check | without the `noStore()` wrap exactly the 6 `InstallNoStoreTest` tests fail; restored, all pass, `git status` clean | RAN |
+| `blueprint -build` (panel 1.15.3) | PASSED: exit 0, webpack compiled, no warnings; `lock` and `tmp` gone afterwards. First attempt was stopped partway and left a stale lock (lesson 3 under "Panel 1.15.3 upgrade") | RAN |
+| `tsc --noEmit` | only the 2 known stock errors (`Translate.tsx`, `i18n.ts`); none in the extension | RAN |
+| `route:list` | the 3 client routes (search, resolve, install). The admin path shows 5 routes (GET, PATCH, POST, PUT, DELETE), not the 2 in the phase 2 record: Blueprint's own admin routing, not changed by this PR | RAN |
+| Wings | `wings version` (there is no `--version` flag): v1.13.6 | RAN |
+| CurseForge terms "Modified on" | T 14 Aug 2024 2:54 PM, A 3 Dec 2024 12:06 PM, D 31 Oct 2024 11:21 AM: all unchanged, page titles match | RAN (curl) |
+
+Browser check through nginx (2026-12-08, PR #14 build; counts toward TODO item 5, without a server start). Headless
+Chromium (Playwright's headless shell, `playwright-core` driving it) logged in as the admin; temp server "PR14 temp"
+(stock Forge egg like "Forge Modpack", `skip_scripts`, new allocation 25566, never started):
+- Page load on "Forge Modpack": renders, footer present, no console errors, 0 extension requests on load. RAN.
+- Run 1 FAILED: the Install button opens `window.confirm()` (`dashboard/ModpackInstaller.tsx:213`). Playwright dismisses
+  dialogs that have no handler, so `confirm()` returned false and no `/install` request was sent. The script waited
+  960 s for a response and failed. The root stayed empty and the server stayed offline (RAN). Calls: search 1 + lookup
+  about 3, install 0 (INFERRED). Lesson: browser scripts must handle the confirm dialog and log progress per step.
+- Run 2 PASSED (dialog text checked, then accepted). One search ("craftoria"): 200, `Cache-Control: no-store, private`,
+  9 results, all 9 thumbnail `src` https on `media.forgecdn.net`. Lookup: 200, `no-store, private`, 70 versions,
+  default "Craftoria - 1.37.0 (1.21.1, NeoForge)". Install: **200 in 1.4 s, `Cache-Control: no-store, private`**.
+  Page: success "Installed Craftoria-Server-1.37.0.zip. ..." and exactly one warning, the size warning ("7.6 KB").
+  No error text, no console errors. Root afterwards: `README.md`, `server-icon.png`, `server-setup-config.yaml`,
+  `startserver.bat`, `startserver.sh` (archive removed), server `offline`. RAN.
+- CurseForge calls (INFERRED from the code, no listener on the live panel): run 2 about 6 (search 1, lookup about 3,
+  install 2); both runs about 10.
+- Cleanup (RAN): root emptied (5 entries), temp server and allocation 25566 deleted with the panel's services; Wings
+  volume and container gone; before/after snapshot identical (nodes, Forge egg, users, servers, allocations,
+  subusers, 1 settings row, "Forge Modpack" `offline`). No raw API responses were kept.
+- Panel left on the PR #14 build. `.blueprint/dev` holds `git archive 4c9ab33`; the previous dev folder is in
+  `/var/www/pterodactyl/.blueprint/dev.bak-20261208`, kept until the owner merges.
 
 ## Live CurseForge run (2026-12-03, real API key)
 
@@ -426,6 +465,12 @@ Lessons for future panel upgrades:
    no `tmp/conf.yml`, fails, and deletes `tmp`, so the next build works. Before building, check that `.blueprint/tmp`
    does not exist. If it does and holds only `.gitkeep`, remove it. Do not create it: an existing `tmp` is what breaks
    the build.
+3. Stopping a tool call does not stop a sudo command that has already started (RAN 2026-12-08). A `blueprint -build`
+   stopped partway leaves `/var/www/pterodactyl/.blueprint/lock` behind (an empty root file) and a half-installed
+   extension: new PHP and routes, old compiled frontend. The next build then waits on that lock forever
+   (`scripts/libraries/lock.sh` `lock_wait`, a 5 s loop, 0% CPU). Fix used: check that no other blueprint, webpack,
+   yarn or node build process runs and that the lock is the stale file, then `sudo rm /var/www/pterodactyl/.blueprint/lock`;
+   the waiting build continues by itself and reinstalls everything.
 
 ## Install robustness (2026-12-03, PR 2 of the audit plan)
 
