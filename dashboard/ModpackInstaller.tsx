@@ -73,6 +73,10 @@ const problemFrom = (e: any): Problem => {
 const safeProjectUrl = (url: string | null | undefined): string | null =>
     typeof url === 'string' && /^https:\/\/([a-z0-9-]+\.)*curseforge\.com\//i.test(url) ? url : null;
 
+// Only ever load a thumbnail over https from CurseForge's own hosts (the backend already enforces this).
+const safeThumbnailUrl = (url: string | null | undefined): string | null =>
+    typeof url === 'string' && /^https:\/\/([a-z0-9-]+\.)*(forgecdn\.net|curseforge\.com)\//i.test(url) ? url : null;
+
 // The shared axios instance times out after 20s, but /install blocks until Wings has downloaded and extracted the
 // pack. Match the backend's set_time_limit(900). The web server's own timeout (nginx fastcgi_read_timeout) still applies.
 const INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
@@ -295,8 +299,8 @@ const ModpackInstaller = () => {
                                     if (e.key === 'Enter' && e.target === e.currentTarget) pick(r);
                                 }}
                             >
-                                {r.thumbnailUrl ? (
-                                    <img src={r.thumbnailUrl} alt={''} className={'w-12 h-12 rounded mr-3 flex-none'} />
+                                {safeThumbnailUrl(r.thumbnailUrl) ? (
+                                    <img src={safeThumbnailUrl(r.thumbnailUrl)!} alt={''} className={'w-12 h-12 rounded mr-3 flex-none'} />
                                 ) : (
                                     <div className={'w-12 h-12 rounded mr-3 flex-none bg-neutral-700'} />
                                 )}

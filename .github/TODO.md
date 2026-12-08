@@ -19,18 +19,19 @@ Done: export hook removal (item 2), merged as [#10](https://github.com/bepislvr/
 Done: key encryption (item 3), merged as [#11](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/11) on 2026-12-04; the ID check passed with the encrypted key after the merge.
 Done: unrunnable-pack warning (item 4), merged as [#12](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/12) on 2026-12-04; live on Tensura (manifest warning) and Craftoria (size warning).
 
+Done: item 10, checked 2026-12-08. The weekly report of 2026-12-07 on issue [#4](https://github.com/bepislvr/pterodactyl-curseforge-installer/issues/4) records the live ID confirmation of 2026-12-03. Its Low findings 3-6 and the Wings minimum (now 1.13.0+) are handled in the weekly-report follow-ups PR ([details](../.claude/CLAUDE.md#weekly-report-follow-ups-2026-12-08)).
+
 All planned PRs are merged.
 
 ## Verification still to do (tests only, no code)
 
 | # | Item | Status | Size | PR | Details |
 |---|---|---|---|---|---|
-| 5 | A real pack through the browser, nginx and PHP-FPM, then a server start after install (EULA, Java image, startup command). Accepting the EULA stays the user's own action | deferred by the owner | M | none; record in CLAUDE.md | [Open items](../.claude/CLAUDE.md#open-items-audit-of-main-594bf03-and-the-test-vm-2026-12-03-decisions-of-the-same-day) ("Not yet verified") |
+| 5 | A server start after install (EULA, Java image, startup command). Accepting the EULA stays the user's own action. The browser + nginx + PHP-FPM half is done: Craftoria installed through the page on 2026-12-08 ([details](../.claude/CLAUDE.md#weekly-report-follow-ups-2026-12-08)) | deferred by the owner | M | none; record in CLAUDE.md | [Open items](../.claude/CLAUDE.md#open-items-audit-of-main-594bf03-and-the-test-vm-2026-12-03-decisions-of-the-same-day) ("Not yet verified") |
 | 6 | Later check: live refusal with Wings reporting `running`. Not verified live: the 2026-12-03 test only reached `starting`, and why the simulated start never became `running` is unknown. The owner accepted `starting` for PR #9 | later; ask before running | S | none; record in CLAUDE.md | [Install robustness](../.claude/CLAUDE.md#install-robustness-2026-12-03-pr-2-of-the-audit-plan) (live test, case 2) |
 | 7 | Half-extracted state after a failed extraction: reproduce on a temp server | deferred | S | none | [Open items](../.claude/CLAUDE.md#open-items-audit-of-main-594bf03-and-the-test-vm-2026-12-03-decisions-of-the-same-day) ("Not yet verified") |
 | 8 | PHP-FPM under load with the 2-install cap (`pm.max_children = 5` on the test VM) | deferred | S | none | [Open items](../.claude/CLAUDE.md#open-items-audit-of-main-594bf03-and-the-test-vm-2026-12-03-decisions-of-the-same-day) ("Not yet verified") |
 | 9 | How often search shows `hasServerPack: false` for a pack that has a server pack (costs API calls; needs the owner's go-ahead) | idea | S | none | [Search endpoint](../.claude/CLAUDE.md#search-endpoint-phase-3-endpoint-and-ui-run-on-the-panel-not-against-real-curseforge-data) |
-| 10 | Check that the weekly report in issue #4 (next run Monday 2026-12-07) picks up the live ID confirmation of 2026-12-03; its 2026-11-30 report still says class 4471 "Unknown" | planned | S | none | [CurseForge ID check](../.claude/CLAUDE.md#curseforge-id-check-2026-11-13-tested-with-httpfake-only), issue [#4](https://github.com/bepislvr/pterodactyl-curseforge-installer/issues/4) |
 
 ## Roadmap (not planned yet)
 
@@ -39,5 +40,5 @@ All planned PRs are merged.
 | 11 | Poll Wings for pull status instead of a blocking foreground pull; fixes packs over about 1 GB hitting nginx's 300 s (follow-up b) | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 3, [Live CurseForge run](../.claude/CLAUDE.md#live-curseforge-run-2026-12-03-real-api-key) (follow-up b) |
 | 12 | Optional backup before install, using Pterodactyl's backup service | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 1 |
 | 13 | Optional wipe of the server root, with confirmation and a disk-space check | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 2 |
-| 14 | Per-egg handling: Java version, startup command for Forge/NeoForge/Fabric. The roadmap text says "accept EULA", but that must stay the user's own action: at most a prompt the user confirms | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 4 |
+| 14 | Per-egg handling: Java version, startup command for Forge/NeoForge/Fabric. Accepting the EULA must stay the user's own action: at most a prompt the user confirms | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 4 |
 | 15 | Fewer CurseForge calls, without caching (the terms forbid it) | idea | M | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 5, [Terms compliance](../.claude/CLAUDE.md#terms-compliance-2026-11-14) row 3 |

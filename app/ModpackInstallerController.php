@@ -88,8 +88,16 @@ class ModpackInstallerController extends ClientApiController
         return $this->noStore(new JsonResponse($result));
     }
 
-    /** Download the server pack into the server's root and extract it. */
+    /**
+     * Download the server pack into the server's root and extract it. Every answer, success or error, carries
+     * Cache-Control: no-store: it can hold CurseForge data such as the file name (API terms 3.1).
+     */
     public function install(Request $request, Server $server): JsonResponse
+    {
+        return $this->noStore($this->installResponse($request, $server));
+    }
+
+    private function installResponse(Request $request, Server $server): JsonResponse
     {
         $this->requirePermission($request, $server);
         $data = $request->validate([
