@@ -13,20 +13,26 @@ use Pterodactyl\Models\Server;
 class ModpackInstallerController extends ClientApiController
 {
     /**
-     * Seconds an install lock lives if the request dies without releasing it. Longer than the longest install
-     * the panel waits for (download 600 s + extraction 900 s).
+     * Seconds an install lock (and slot) lives if the job dies without releasing it, and the job's PHP time limit.
+     * Longer than the longest job: download deadline (WingsPackInstaller::DOWNLOAD_DEADLINE, 1800 s) + extraction
+     * (WingsPackInstaller::EXTRACT_TIMEOUT, 900 s) + the short Wings calls around them (see JobLimitsTest).
      */
-    public const INSTALL_LOCK_SECONDS = 1800;
+    public const INSTALL_LOCK_SECONDS = 3000;
+
+    /** The job's PHP time limit, set when it starts after the response. */
+    public const JOB_TIME_LIMIT = self::INSTALL_LOCK_SECONDS;
 
     /**
-     * Installs that may run at the same time on the whole panel. Each one keeps a PHP-FPM worker busy until Wings
-     * has finished, and the worker pool is shared with the rest of the panel.
+     * Installs that may run at the same time on the whole panel. Each job keeps a PHP-FPM worker busy after the
+     * response until Wings has finished, and the worker pool is shared with the rest of the panel.
      */
     public const MAX_CONCURRENT_INSTALLS = 2;
 
     public function __construct(
         private CurseForgeClient $curseforge,
         private WingsPackInstaller $installer,
+        private InstallJobStore $jobs,
+        private AfterResponse $afterResponse,
     ) {
         parent::__construct();
     }
@@ -89,15 +95,40 @@ class ModpackInstallerController extends ClientApiController
     }
 
     /**
-     * Download the server pack into the server's root and extract it. Every answer, success or error, carries
-     * Cache-Control: no-store: it can hold CurseForge data such as the file name (API terms 3.1).
+     * Start an install: the checks, the CurseForge lookup and the file name check happen in this request; the
+     * download, extraction and cleanup run after the response has been sent (AfterResponse). Answers 202 with a job
+     * ID; the page then polls installStatus(). Every answer carries Cache-Control: no-store: it can hold CurseForge
+     * data such as the file name (API terms 3.1).
      */
     public function install(Request $request, Server $server): JsonResponse
     {
-        return $this->noStore($this->installResponse($request, $server));
+        return $this->noStore($this->startInstall($request, $server));
     }
 
-    private function installResponse(Request $request, Server $server): JsonResponse
+    /**
+     * The state of the server's install job. Holds only our own values (InstallJobStore). A finished job's result is
+     * returned once and then deleted.
+     */
+    public function installStatus(Request $request, Server $server): JsonResponse
+    {
+        $this->requirePermission($request, $server);
+        $job = $this->jobs->take($server);
+        if ($job === null) {
+            return $this->noStore(new JsonResponse(['state' => 'none']));
+        }
+
+        return $this->noStore(new JsonResponse([
+            'jobId' => $job['id'],
+            'state' => $job['state'],
+            'step' => $job['step'],
+            'percent' => $job['percent'],
+            'message' => $job['message'],
+            'warnings' => $job['warnings'],
+            'startedAt' => $job['startedAt'],
+        ]));
+    }
+
+    private function startInstall(Request $request, Server $server): JsonResponse
     {
         $this->requirePermission($request, $server);
         $data = $request->validate([
@@ -105,8 +136,20 @@ class ModpackInstallerController extends ClientApiController
             'server_pack_file_id' => 'required|integer|min:1',
         ]);
 
+        // Wings reports a server as "offline" while its egg install runs in a separate container, so the power state
+        // check below would not catch it. (The panel's client API middleware also refuses servers that are not
+        // installed; this check does not rely on that.) Refused before any lock, Wings or CurseForge request.
+        if (in_array($server->status, ['installing', 'install_failed'], true)) {
+            return new JsonResponse([
+                'error' => $server->status === 'installing'
+                    ? 'The panel is still installing this server (egg install). Wait until it has finished, then try again.'
+                    : 'The panel\'s install of this server failed. Reinstall the server first, then try again.',
+            ], 422);
+        }
+
         // One install per server at a time. The lock holds nothing but the server's UUID (in its name) and
-        // Laravel's random owner token: no CurseForge data. It is taken before any CurseForge request is made.
+        // Laravel's random owner token: no CurseForge data. It is taken before any CurseForge request is made, and
+        // held until the job has finished.
         $lock = Cache::lock(self::installLockKey($server), self::INSTALL_LOCK_SECONDS);
         if (!$lock->get()) {
             return new JsonResponse([
@@ -114,26 +157,35 @@ class ModpackInstallerController extends ClientApiController
             ], 422);
         }
 
-        try {
-            // At most MAX_CONCURRENT_INSTALLS on the whole panel. Each slot is a lock with a fixed name and no
-            // CurseForge data, like the per-server lock.
-            $slot = $this->takeInstallSlot();
-            if ($slot === null) {
-                return new JsonResponse([
-                    'error' => sprintf(
-                        '%d modpack installs are already running on this panel. Try again shortly.',
-                        self::MAX_CONCURRENT_INSTALLS
-                    ),
-                ], 422);
-            }
-
-            try {
-                return $this->runInstall($server, (int) $data['mod_id'], (int) $data['server_pack_file_id']);
-            } finally {
-                $slot->release();
-            }
-        } finally {
+        // At most MAX_CONCURRENT_INSTALLS on the whole panel. Each slot is a lock with a fixed name and no
+        // CurseForge data, like the per-server lock.
+        [$slotName, $slot] = $this->takeInstallSlot() ?? [null, null];
+        if ($slot === null) {
             $lock->release();
+
+            return new JsonResponse([
+                'error' => sprintf(
+                    '%d modpack installs are already running on this panel. Try again shortly.',
+                    self::MAX_CONCURRENT_INSTALLS
+                ),
+            ], 422);
+        }
+
+        // From here on, the job releases both locks when it ends. Until it has been handed over, this method does.
+        $handedOver = false;
+        try {
+            $response = $this->prepareAndStart($server, (int) $data['mod_id'], (int) $data['server_pack_file_id'], $lock, $slot, [
+                [self::installLockKey($server), $lock->owner()],
+                [$slotName, $slot->owner()],
+            ]);
+            $handedOver = $response->getStatusCode() === 202;
+
+            return $response;
+        } finally {
+            if (!$handedOver) {
+                $slot->release();
+                $lock->release();
+            }
         }
     }
 
@@ -149,22 +201,25 @@ class ModpackInstallerController extends ClientApiController
         return 'modpackinstaller:install-slot:' . $slot;
     }
 
-    private function takeInstallSlot(): ?Lock
+    /** @return array{0:string,1:Lock}|null the slot's name and lock */
+    private function takeInstallSlot(): ?array
     {
         for ($i = 0; $i < self::MAX_CONCURRENT_INSTALLS; $i++) {
             $slot = Cache::lock(self::installSlotKey($i), self::INSTALL_LOCK_SECONDS);
             if ($slot->get()) {
-                return $slot;
+                return [self::installSlotKey($i), $slot];
             }
         }
 
         return null;
     }
 
-    private function runInstall(Server $server, int $modId, int $serverPackFileId): JsonResponse
+    /** Everything that can be refused quickly, then the job. Returns 202 only when the job was handed over. */
+    /** @param list<array{0:string,1:string}> $locks names and owner tokens of the lock and slot, for InstallJobStore */
+    private function prepareAndStart(Server $server, int $modId, int $serverPackFileId, Lock $lock, Lock $slot, array $locks): JsonResponse
     {
         // Extracting into a running server can corrupt its world and files. Checked with Wings before any
-        // CurseForge request, so a refusal costs no API calls.
+        // CurseForge request, so a refusal costs no API calls. The job checks again before extracting.
         try {
             $state = $this->installer->powerState($server);
         } catch (InstallException $e) {
@@ -194,16 +249,51 @@ class ModpackInstallerController extends ClientApiController
 
         $fileName = basename($download['fileName']);
 
-        // A large pack can take longer than PHP's execution limit.
-        @set_time_limit(900);
-
+        // Refused here, in this response, because the message names the file (CurseForge data must not be stored).
         try {
-            $warnings = $this->installer->pullAndExtract($server, $download['url'], $fileName, $download['fileLength']);
+            $this->installer->assertNameFree($server, $fileName);
         } catch (InstallException $e) {
             return new JsonResponse(['error' => $e->getMessage()], 422);
         }
 
-        return new JsonResponse(['status' => 'installed', 'file' => $fileName, 'warnings' => $warnings]);
+        // Our own random ID. The URL, file name and size stay in this PHP process's memory only.
+        $jobId = bin2hex(random_bytes(8));
+        // The locks' names and random owner tokens go with it, so a job found dead can have exactly its own locks
+        // released (InstallJobStore::take()).
+        $this->jobs->start($server, $jobId, $locks);
+
+        $url = $download['url'];
+        $size = $download['fileLength'];
+        $installer = $this->installer;
+        $jobs = $this->jobs;
+        // WingsPackInstaller writes no CurseForge data into its messages and scrubs Wings' own; this second pass makes
+        // sure nothing that names the file or its URL reaches the job state.
+        $clean = static fn (string $text): string => WingsPackInstaller::scrub($text, $url, $fileName);
+        $this->afterResponse->run(static function () use ($installer, $jobs, $server, $jobId, $url, $fileName, $size, $lock, $slot, $clean): void {
+            @set_time_limit(self::JOB_TIME_LIMIT);
+            ignore_user_abort(true);
+            try {
+                $warnings = $installer->pullAndExtract(
+                    $server,
+                    $url,
+                    $fileName,
+                    $size,
+                    static fn (string $step, ?int $percent) => $jobs->progress($server, $jobId, $step, $percent)
+                );
+                $jobs->finish($server, $jobId, InstallJobStore::INSTALLED, null, array_map($clean, $warnings));
+            } catch (InstallException $e) {
+                $jobs->finish($server, $jobId, InstallJobStore::FAILED, $clean($e->getMessage()));
+            } catch (\Throwable $e) {
+                // Not logged: the exception could carry the URL or the file name.
+                $jobs->finish($server, $jobId, InstallJobStore::FAILED, 'The install stopped because of an unexpected ' .
+                    'error on the panel. Check the Files tab before trying again.');
+            } finally {
+                $slot->release();
+                $lock->release();
+            }
+        });
+
+        return new JsonResponse(['status' => 'started', 'jobId' => $jobId, 'file' => $fileName], 202);
     }
 
     /**

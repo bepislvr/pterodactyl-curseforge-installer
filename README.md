@@ -106,7 +106,8 @@ includes CurseForge's `Retry-After` value; the extension never retries on its ow
 |---|---|---|
 | `/search` | `query` (optional, max 100), `index` (default 0), `page_size` (1-50, default 20) | `results[]` (`id`, `name`, `slug`, `summary`, `thumbnailUrl` (null unless https on forgecdn.net or curseforge.com), `downloadCount`, `hasServerPack`, `authors`, `projectUrl`, `distributionDisabled`), `index`, `pageSize`, `totalCount`, `hasMore`. Calls CurseForge `/v1/mods/search` with gameId 432, classId 4471, sorted by popularity. |
 | `/resolve` | `query` (ID, URL or slug) | `modpack` (`id`, `name`, `slug`, `authors`, `projectUrl`), `versions[]` that have a server pack, `filesChecked`, and `filesTruncated` (true when the pack has more files than the 250 checked). Refused when distribution is disabled. |
-| `/install` | `mod_id`, `server_pack_file_id` | `{status, file, warnings[]}` after Wings downloads and extracts the pack. Checks the distribution setting again first. `warnings` lists things to check after a successful install: a pack that may need extra setup before it can start (see Known limits), or an archive that could not be removed. |
+| `/install` | `mod_id`, `server_pack_file_id` | `202 {status: "started", jobId, file}` once the checks pass (server stopped and not being installed by the panel, distribution allowed, file name free); the download, extraction and cleanup then run on the panel after the answer. Refusals are `422 {error}`. |
+| `GET /install/status` | none | The server's install job: `{state: "none"}`, or `jobId`, `state` (`running`, `installed`, `failed`), `step` (`starting`, `downloading`, `verifying`, `extracting`, `cleaning_up`, `done`), `percent` (download only), `message` (on failure), `warnings[]` (things to check after a successful install: a pack that may need extra setup before it can start, see Known limits, or an archive that could not be removed), `startedAt`. A finished job is reported once, then deleted. Makes no CurseForge request. |
 
 ## Verify on a dev panel
 
@@ -133,7 +134,8 @@ php artisan route:list | grep modpackinstaller                       # expect se
 Then check:
 - Nothing loads until you type 3 characters or press Search; search debounces and paginates; clicking a result fills the version list.
 - Install 2-3 packs with server packs, one without a server pack, one with third-party downloads disabled; each error is a clear message.
-- A large pack finishes within your web server / PHP-FPM timeouts (the install call blocks).
+- A large pack shows download progress and finishes even when it takes longer than nginx's `fastcgi_read_timeout`
+  (the install runs after the answer); reloading the page during an install picks the progress up again.
 - A subuser without `file.create` gets 403 and does not see the nav entry.
 
 Confirmed against the live CurseForge API on 2026-12-03: game 432 and class 4471, response shapes on real data, a pack
@@ -146,12 +148,18 @@ results' "server pack" badge misses a pack that has one.
 - Authors can disable third-party distribution; those packs are refused at lookup and again at install, with a link
   to the pack's CurseForge page. If CurseForge withholds a file's download URL the pack is refused the same way; the
   extension does not try any other way of getting the file.
-- The install call blocks until Wings finishes the download and extraction. Measured on a test VM:
-  - nginx (`fastcgi_read_timeout 300` in the official config) returns 504 at 300 s. PHP keeps going and the install
-    finishes; the UI says the install may still be running and to check the Files tab.
-  - The panel stops waiting for the download after 600 s. Wings keeps downloading and leaves the archive in the server
-    root unextracted; the UI says so. Extract it from the Files tab.
-  - Raising `fastcgi_read_timeout` on the panel's nginx avoids the 504 for slow nodes.
+- The install runs on the panel after the `/install` answer has been sent, in the same PHP-FPM worker (no queue, no
+  extra worker), so nginx's `fastcgi_read_timeout` does not limit it. Wings downloads in the background and the panel
+  asks it for progress every 2 s; the page asks the panel every 2 s.
+  - A download that has not finished after 30 minutes is cancelled and the partial file removed.
+  - If Wings stops answering 5 times in a row, the panel stops waiting and leaves the file to Wings (check the Files tab).
+  - Each running install still holds one PHP-FPM worker until it ends (at most 2 installs at a time on the panel).
+  - If the PHP worker dies mid-install (PHP-FPM restart), the page reports that the install stopped unexpectedly once
+    no progress has been recorded for 2 minutes (16 while extracting), and frees that server and its install slot. If
+    nobody opens the page, the locks expire on their own after 50 minutes. A leftover archive must be deleted by hand.
+  - Only the extension's own job state is kept (in the panel's cache) while an install runs, and until the page has
+    read the result (at most 10 minutes): no CurseForge data. If two people watch the same server, only the first page
+    to ask sees the final result.
 - Downloads go through Wings, which refuses redirects and private/internal addresses. CurseForge's `edge.forgecdn.net`
   redirects, so the panel resolves CDN redirects first (every hop must be https on forgecdn.net/curseforge.com).
 - Search, resolve and install count against the panel's per-user client API rate limit (256 requests/minute by default),
@@ -161,8 +169,11 @@ results' "server pack" badge misses a pack that has one.
   delete (Wings 1.13.6+ applies the egg's file denylist to deletes), the archive stays in the server root and the page
   shows a warning.
 - If a file or folder with the archive's name already exists in the server root, the install is refused, so the
-  extension never overwrites or deletes a file it did not download. A download that fails partway is removed. A
-  download the panel stopped waiting for (after 600 s) is left to Wings, which keeps downloading.
+  extension never overwrites or deletes a file it did not download. A download of the wrong size is removed. A
+  download the panel lost contact with is left to Wings.
+- The install is refused while the panel is still installing the server (egg install) or after that install failed:
+  Wings reports such a server as stopped, so the power state alone does not catch it. The server must also be stopped
+  when extraction starts; if it was started during the download, the download is removed and nothing is extracted.
 - The file's size is checked against the size CurseForge lists: against the CDN's `Content-Length` before downloading
   (skipped when the CDN sends none), and against the downloaded file before extracting (a mismatch is removed).
   There is no checksum check: Wings offers no endpoint for one.

@@ -45,8 +45,24 @@ class RecordingInstaller extends WingsPackInstaller
         return $this->state;
     }
 
-    public function pullAndExtract(Server $server, string $url, string $fileName, ?int $expectedSize = null): array
+    /** Thrown from assertNameFree() when set, to act out a name that is already taken. */
+    public ?InstallException $nameTaken = null;
+
+    /** Steps the job would report, in order: passed to the progress callback before the install "finishes". @var list<array{0:string,1:?int}> */
+    public array $steps = [['downloading', 0], ['downloading', 50], ['verifying', null], ['extracting', null], ['cleaning_up', null]];
+
+    public function assertNameFree(Server $server, string $fileName): void
     {
+        if ($this->nameTaken !== null) {
+            throw $this->nameTaken;
+        }
+    }
+
+    public function pullAndExtract(Server $server, string $url, string $fileName, ?int $expectedSize = null, ?\Closure $progress = null): array
+    {
+        foreach ($progress === null ? [] : $this->steps as [$step, $percent]) {
+            $progress($step, $percent);
+        }
         $this->calls[] = [$server->uuid, $url, $fileName];
         $this->expectedSizes[] = $expectedSize;
         if ($this->during !== null) {

@@ -105,7 +105,7 @@ class ApiKeyStoreTest extends ControllerTestCase
             new Server()
         );
 
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(202, $response->getStatusCode());
         $this->assertCount(1, $installer->calls);
         Http::assertSent(fn (ClientRequest $r) => str_starts_with($r->url(), self::API) && $r->hasHeader('x-api-key', 'legacy-key'));
         $this->assertSame('legacy-key', $this->storedKey());

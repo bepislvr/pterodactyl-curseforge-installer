@@ -349,7 +349,8 @@ versions are 1.13.5 and 1.13.6 only.
   ownership reset; the installed `private/` holds `remove.sh` and `forget-settings.php` (the old `export.sh` leftover
   is gone). Headless Chromium: admin page title "Pterodactyl - Modpack Installer", heading "Modpack Installer",
   uninstall note shown. The server page could not be opened: the panel has no servers. Evidence instead: the built
-  `routes.ts` has `name: 'Modpack Installer'` and no built asset contains the old title (RAN). Later check: TODO item 17.
+  `routes.ts` has `name: 'Modpack Installer'` and no built asset contains the old title (RAN). Later check: TODO item 17,
+  done 2026-12-08 in the item 11 live check (title "Part2 temp | Modpack Installer").
 - Test counts: the full-suite assertion total fell from 3045 to 1920 with the new test class, while every class run
   alone has the same count as before (RAN). Cause (READ): Laravel/Testbench add Mockery's expectation count, which
   carries over between tests, to each test's assertions; the plain PHPUnit test class changes that carry-over.
@@ -657,6 +658,80 @@ CurseForge API calls in total: 4 (RAN, counted per response); CDN HEAD requests:
 200 chain). Plus 2 for the post-merge ID check of PR #11. A normal runnable pack (no warning) was not re-run live;
 that case is covered by unit tests only.
 
+## Background install (2026-12-08, branch background-install)
+
+Item 11 / roadmap 3, with the owner's answers to the plan (in-process after the response, Wings background pull, the
+browser polls). Decisions and the status schema: `.github/SERVER-CREATION-PLAN.md`, "Decisions taken in item 11".
+
+What changed:
+- `POST /install` does the quick part in the request: permission, validation, refusal when the server's `status` is
+  `installing` or `install_failed` (Wings reports `offline` during an egg install), per-server lock, slot, power state,
+  CurseForge lookup and CDN check, URL check, `assertNameFree()` (its message names the file, so it is only ever in this
+  response). Then it writes the job state and answers `202 {status, jobId, file}`.
+- The job runs after the response through `AfterResponse` (`app()->terminating()`), in the same PHP-FPM worker:
+  `WingsPackInstaller::pullAndExtract()` with `foreground: false`, polling `GET /files/pull` every 2 s, deadline 30 min
+  (then `DELETE /files/pull/{id}` and the partial file is deleted), 5 failed polls in a row = stop waiting and delete
+  nothing, size check, power state again, decompress, delete, setup warnings. Locks are released when the job ends.
+- `GET /install/status` (`file.create`, same server, `no-store`): the job state from `InstallJobStore`, a finished job
+  reported once then deleted; a running job without a heartbeat for 120 s (960 s while extracting) is reported as
+  stopped and deleted. No CurseForge request.
+- Job state: our own fields only (`InstallJobStore::KEYS`), messages free of CurseForge data: WingsPackInstaller writes
+  generic texts, scrubs Wings' messages (`scrub()`), and the controller scrubs again. The small-pack warning no longer
+  names the size; the delete-failure warning no longer names the file.
+- Page: start request with a 60 s timeout, then polls every 2 s and shows the step and percent; one status request on
+  page load picks up a running job. The 504 "may still be running" path is gone.
+- Lock TTL 1800 -> 3000 s; the job sets `set_time_limit(JOB_TIME_LIMIT)` = 3000 s when it starts (the old 900 s is
+  gone). Longest job (READ, tested as arithmetic): 15 + 30 + 1800 + 2 + 30 + 15 + 15 + 900 + 15 + 15 = 2837 s.
+  PHP-FPM `request_terminate_timeout` is unset on the test VM (READ: `www.conf:392`).
+- A process that dies mid-job: the job state stores its lock and slot names with Laravel's owner tokens. The first
+  status read after the heartbeat limit reports the job as stopped and releases exactly those two locks
+  (`Cache::restoreLock(name, owner)->release()`, only our lock names). Unread, locks expire after 3000 s, the running
+  state after 3600 s, a finished result after 600 s.
+
+Tests (RAN): 377 tests. New `InstallJobTest` (28: time limit set by the job and covering the longest job, locks
+expiring unread, stale detection freeing the server and slot so a new install starts, a lock a newer install holds or
+a foreign lock name left alone, lock tokens never in the status answer, unread result and dead running state expiring
+by time travel; each state, read once, 10 min result TTL, heartbeat limits, old job
+cannot overwrite a newer one, field allow-list, `installing` / `install_failed` refused before any lock, Wings or
+CurseForge request, status needs `file.create`, per-server isolation, status makes no outside request, cap with two
+held jobs, nothing scheduled on refusal). `WingsPackInstallerTest` rewritten for the background pull (deadline,
+lost contact, heartbeat on failed polls, start refused or unconfirmed, server started during download, scrub).
+`TermsComplianceTest` +5 (job state is the only cache write allowed and holds no canary, status answers in every state
+hold no canary, failure messages and warnings that name the file or URL are scrubbed, two detector self-tests).
+Test doubles: `DeferredAfterResponse` runs the job at once or holds it. Fifteen deliberate breakages (installing
+refusal removed, locks released at handover, file name stored, no scrub, no cancel or no delete at the deadline, result
+kept after read, status without permission or cacheable, stale never detected, no heartbeat on failed poll, no power
+re-check, extra field stored, foreground pull, locks not released after a throwable) are each caught, and eight more
+for the time limit and locks (stale not releasing, force-release of any owner, no lock-name check, 900 s limit, no
+limit, result without TTL, lock TTL 1800, lock tokens not stored).
+
+Build (RAN 2026-12-08, owner's go-ahead): `dev.bak-20261208-part1` deleted; `.blueprint/dev` backed up to
+`/var/www/pterodactyl/.blueprint/dev.bak-20261208-part2` and replaced by `git archive e52ff60` (58 files, identical);
+no `tmp`/`lock` before or after; `blueprint -build` passed; `tsc --noEmit` only the 2 known stock errors; `.env` still
+640; `route:list` shows the 4 client routes including `GET .../install/status`.
+
+Live check through Chromium (Playwright headless shell) + nginx + PHP-FPM (RAN 2026-12-08). Before snapshot: 1 node,
+4 nests, 14 eggs, 2 users, 0 servers, allocation 25565 only, 0 subusers, 1 settings row. Temp server 9 "Part2 temp"
+(stock "Forge Minecraft" egg 1, `skip_scripts`, owner user 1, `yolks:java_17`, never started) on new allocation 9
+(port 25566).
+- Page load: exactly one extension request (`install/status`, state `none`). Page title "Part2 temp | Modpack
+  Installer" (settles TODO item 17). Confirm dialog text checked, then accepted.
+- Craftoria 1.37.0: `/install` 202 in 0.93 s, result 2.1 s later, one warning (small pack, "under 1 MiB"); root: the
+  5 pack files, no archive. Root then emptied; listing before the next pack: `[]`, server `offline`.
+- SkyFactory 4 4.2.4 (about 231 MB): `/install` 202 in 0.92 s; "downloading" with 24 distinct percentages (4 to 98%)
+  from 2.0 s to 50.5 s after the answer; extracting at 50.5 s; installed at 52.5 s. Verifying and cleaning up were
+  each shorter than one 2 s poll. Reload at 12%: 0.1 s later the page showed "downloading (12%)" again and kept
+  polling. After a reload the success text is "Installed the server pack." (the file name lives only in the page that
+  started the install). No warnings; root afterwards: the runnable SkyFactory layout (`ServerStart.sh`, Forge
+  installer, `mods/`, ...), no archive. All 28 status answers and every other answer had `no-store, private`.
+- No console errors. CurseForge calls (INFERRED from the code): Craftoria about 6 (search 1, lookup 1 + 2 file pages
+  for 73 files, install 2), SkyFactory 4 about 5 (search 1, lookup 1 + 1 for 13 files, install 2); about 11 in total.
+  Status requests make none.
+- Cleanup: root emptied (18 entries), server 9 and allocation 9 deleted with the panel's services by their recorded
+  IDs; after snapshot identical to the before snapshot (`diff` empty, same md5). No raw API responses were kept.
+- Not shown live: a pack over 300 s (skipped by the owner), the 30 min deadline, lost contact and a dead PHP worker
+  (unit tests only).
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
 **Remaining work for Claude/code is tracked in `.github/TODO.md`** (status, size, planned PR, link back here). This
@@ -692,7 +767,8 @@ Not yet verified (tests, no code; deferred by the owner):
   not reproduced.
 - PHP-FPM: `pm.max_children = 5` on the test VM (RAN: `/etc/php/8.5/fpm/pool.d/www.conf:127`). Each install holds a
   worker for up to 900 s. Documented in the README; PR 2 adds the 2-install cap. Not load-tested.
-- Packs over about 1 GB pass nginx's 300 s at the measured ~3.5 MB/s. The real fix is roadmap item 3 (polling Wings).
+- Packs over about 1 GB pass nginx's 300 s at the measured ~3.5 MB/s. The real fix is roadmap item 3 (polling Wings),
+  implemented on branch `background-install`; live check pending.
 
 Owner's own items:
 - Questions for CurseForge (T 3.1 saving, distribution classification, key per installation, quota, competing or
@@ -769,7 +845,8 @@ Code rules:
 
 1. Optional "backup before install" using Pterodactyl's backup service.
 2. Optional wipe of the server root (with confirmation and disk-space check).
-3. Poll Wings for pull status instead of a blocking `foreground` pull.
+3. Poll Wings for pull status instead of a blocking `foreground` pull. Done on branch `background-install` (see
+   "Background install").
 4. Per-egg handling: set Java version, adjust startup command for Forge/NeoForge/Fabric. Accepting the EULA stays the
    user's own action: at most a prompt the user confirms, never automatic.
 5. Fewer CurseForge calls, without caching (the API terms forbid saving or caching API data; see "Terms compliance").

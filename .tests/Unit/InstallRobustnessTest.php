@@ -90,7 +90,7 @@ class InstallRobustnessTest extends ControllerTestCase
 
         $response = $this->controller($installer)->install($this->request(self::INSTALL), self::server(1));
 
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(202, $response->getStatusCode());
         $this->assertSame(1, $installer->stateChecks);
         $this->assertCount(1, $installer->calls);
     }
@@ -110,10 +110,10 @@ class InstallRobustnessTest extends ControllerTestCase
             $thirdResponse = $this->controller($third)->install($this->request(self::INSTALL), self::server(3));
         };
         $first->during = function () use ($second) {
-            $this->assertSame(200, $this->controller($second)->install($this->request(self::INSTALL), self::server(2))->getStatusCode());
+            $this->assertSame(202, $this->controller($second)->install($this->request(self::INSTALL), self::server(2))->getStatusCode());
         };
 
-        $this->assertSame(200, $this->controller($first)->install($this->request(self::INSTALL), self::server(1))->getStatusCode());
+        $this->assertSame(202, $this->controller($first)->install($this->request(self::INSTALL), self::server(1))->getStatusCode());
 
         $this->assertSame(422, $thirdResponse->getStatusCode());
         $this->assertSame('2 modpack installs are already running on this panel. Try again shortly.', $this->body($thirdResponse)['error']);
@@ -123,7 +123,7 @@ class InstallRobustnessTest extends ControllerTestCase
 
         // Both slots are free again, and the third server can install now.
         $this->assertTrue($this->slotsFree());
-        $this->assertSame(200, $this->controller($third)->install($this->request(self::INSTALL), self::server(3))->getStatusCode());
+        $this->assertSame(202, $this->controller($third)->install($this->request(self::INSTALL), self::server(3))->getStatusCode());
     }
 
     public function test_a_busy_server_gets_its_own_message_even_when_the_panel_is_full(): void
@@ -185,7 +185,7 @@ class InstallRobustnessTest extends ControllerTestCase
         $this->fakeInstallable([], ['fileLength' => 1234], ['https://*.forgecdn.net/*' => Http::response('', 200, ['Content-Length' => '1234'])]);
         $installer = new RecordingInstaller();
 
-        $this->assertSame(200, $this->controller($installer)->install($this->request(self::INSTALL), self::server(1))->getStatusCode());
+        $this->assertSame(202, $this->controller($installer)->install($this->request(self::INSTALL), self::server(1))->getStatusCode());
 
         $this->assertSame([1234], $installer->expectedSizes);
     }
@@ -211,7 +211,7 @@ class InstallRobustnessTest extends ControllerTestCase
         $this->fakeInstallable([], ['fileLength' => 1234]);
         $installer = new RecordingInstaller();
 
-        $this->assertSame(200, $this->controller($installer)->install($this->request(self::INSTALL), self::server(1))->getStatusCode());
+        $this->assertSame(202, $this->controller($installer)->install($this->request(self::INSTALL), self::server(1))->getStatusCode());
         $this->assertSame([1234], $installer->expectedSizes);
     }
 
@@ -234,7 +234,7 @@ class InstallRobustnessTest extends ControllerTestCase
             $file = $override;
             $installer = new RecordingInstaller();
 
-            $this->assertSame(200, $this->controller($installer)->install($this->request(self::INSTALL), self::server(1))->getStatusCode());
+            $this->assertSame(202, $this->controller($installer)->install($this->request(self::INSTALL), self::server(1))->getStatusCode());
             $this->assertSame([null], $installer->expectedSizes);
         }
     }
@@ -249,21 +249,20 @@ class InstallRobustnessTest extends ControllerTestCase
 
         $response = $this->controller($installer)->install($this->request(self::INSTALL), self::server(1));
 
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame([
-            'status' => 'installed',
-            'file' => 'ServerPack-1.0.zip',
-            'warnings' => ['The pack was installed, but the downloaded archive x.zip could not be removed.'],
-        ], $this->body($response));
+        $this->assertSame(202, $response->getStatusCode());
+        $this->assertSame(['status' => 'started', 'file' => 'ServerPack-1.0.zip'], array_diff_key($this->body($response), ['jobId' => 1]));
+        $status = $this->jobStatus(self::server(1));
+        $this->assertSame('installed', $status['state']);
+        $this->assertSame(['The pack was installed, but the downloaded archive x.zip could not be removed.'], $status['warnings']);
     }
 
     public function test_a_clean_install_has_an_empty_warning_list(): void
     {
         $this->fakeInstallable();
 
-        $response = $this->controller()->install($this->request(self::INSTALL), self::server(1));
+        $this->controller()->install($this->request(self::INSTALL), self::server(1));
 
-        $this->assertSame([], $this->body($response)['warnings']);
+        $this->assertSame([], $this->jobStatus(self::server(1))['warnings']);
     }
 
     // ---- thumbnails ---------------------------------------------------------------------------------------------

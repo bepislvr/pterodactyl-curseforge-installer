@@ -6,4 +6,7 @@ namespace Pterodactyl\Models;
 class Server
 {
     public string $uuid = '00000000-0000-0000-0000-000000000001';
+
+    /** null when installed; 'installing', 'install_failed', 'suspended', ... otherwise. */
+    public ?string $status = null;
 }
