@@ -349,7 +349,8 @@ versions are 1.13.5 and 1.13.6 only.
   ownership reset; the installed `private/` holds `remove.sh` and `forget-settings.php` (the old `export.sh` leftover
   is gone). Headless Chromium: admin page title "Pterodactyl - Modpack Installer", heading "Modpack Installer",
   uninstall note shown. The server page could not be opened: the panel has no servers. Evidence instead: the built
-  `routes.ts` has `name: 'Modpack Installer'` and no built asset contains the old title (RAN). Later check: TODO item 17.
+  `routes.ts` has `name: 'Modpack Installer'` and no built asset contains the old title (RAN). Later check: TODO item 17,
+  done 2026-12-08 in the item 11 live check (title "Part2 temp | Modpack Installer").
 - Test counts: the full-suite assertion total fell from 3045 to 1920 with the new test class, while every class run
   alone has the same count as before (RAN). Cause (READ): Laravel/Testbench add Mockery's expectation count, which
   carries over between tests, to each test's assertions; the plain PHPUnit test class changes that carry-over.
@@ -704,7 +705,32 @@ re-check, extra field stored, foreground pull, locks not released after a throwa
 for the time limit and locks (stale not releasing, force-release of any owner, no lock-name check, 900 s limit, no
 limit, result without TTL, lock TTL 1800, lock tokens not stored).
 
-Not yet run: `blueprint -build`, `tsc`, and the live check through the browser (Craftoria and a pack over 300 s).
+Build (RAN 2026-12-08, owner's go-ahead): `dev.bak-20261208-part1` deleted; `.blueprint/dev` backed up to
+`/var/www/pterodactyl/.blueprint/dev.bak-20261208-part2` and replaced by `git archive e52ff60` (58 files, identical);
+no `tmp`/`lock` before or after; `blueprint -build` passed; `tsc --noEmit` only the 2 known stock errors; `.env` still
+640; `route:list` shows the 4 client routes including `GET .../install/status`.
+
+Live check through Chromium (Playwright headless shell) + nginx + PHP-FPM (RAN 2026-12-08). Before snapshot: 1 node,
+4 nests, 14 eggs, 2 users, 0 servers, allocation 25565 only, 0 subusers, 1 settings row. Temp server 9 "Part2 temp"
+(stock "Forge Minecraft" egg 1, `skip_scripts`, owner user 1, `yolks:java_17`, never started) on new allocation 9
+(port 25566).
+- Page load: exactly one extension request (`install/status`, state `none`). Page title "Part2 temp | Modpack
+  Installer" (settles TODO item 17). Confirm dialog text checked, then accepted.
+- Craftoria 1.37.0: `/install` 202 in 0.93 s, result 2.1 s later, one warning (small pack, "under 1 MiB"); root: the
+  5 pack files, no archive. Root then emptied; listing before the next pack: `[]`, server `offline`.
+- SkyFactory 4 4.2.4 (about 231 MB): `/install` 202 in 0.92 s; "downloading" with 24 distinct percentages (4 to 98%)
+  from 2.0 s to 50.5 s after the answer; extracting at 50.5 s; installed at 52.5 s. Verifying and cleaning up were
+  each shorter than one 2 s poll. Reload at 12%: 0.1 s later the page showed "downloading (12%)" again and kept
+  polling. After a reload the success text is "Installed the server pack." (the file name lives only in the page that
+  started the install). No warnings; root afterwards: the runnable SkyFactory layout (`ServerStart.sh`, Forge
+  installer, `mods/`, ...), no archive. All 28 status answers and every other answer had `no-store, private`.
+- No console errors. CurseForge calls (INFERRED from the code): Craftoria about 6 (search 1, lookup 1 + 2 file pages
+  for 73 files, install 2), SkyFactory 4 about 5 (search 1, lookup 1 + 1 for 13 files, install 2); about 11 in total.
+  Status requests make none.
+- Cleanup: root emptied (18 entries), server 9 and allocation 9 deleted with the panel's services by their recorded
+  IDs; after snapshot identical to the before snapshot (`diff` empty, same md5). No raw API responses were kept.
+- Not shown live: a pack over 300 s (skipped by the owner), the 30 min deadline, lost contact and a dead PHP worker
+  (unit tests only).
 
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
