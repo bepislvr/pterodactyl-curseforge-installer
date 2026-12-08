@@ -25,7 +25,7 @@ Done: key-removal note, removal hook, `.env` permission note and rename to "Modp
 
 Done: item 11, background install with progress, merged as [#18](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/18) on 2026-12-08 ([details](../.claude/CLAUDE.md#background-install-2026-12-08-branch-background-install)).
 
-In review: item 16, admin server creation (branch `server-creation`, [details](../.claude/CLAUDE.md#server-creation-2026-12-08-branch-server-creation)). Built and live-checked on the test panel; cleanup done.
+Done: item 16, admin server creation, merged as [#19](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/19) on 2026-12-08 ([details](../.claude/CLAUDE.md#server-creation-2026-12-08-branch-server-creation)).
 
 ## Verification still to do (tests only, no code)
 
@@ -47,4 +47,4 @@ In review: item 16, admin server creation (branch `server-creation`, [details](.
 | 13 | Optional wipe of the server root, with confirmation and a disk-space check | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 2 |
 | 14 | Per-egg handling: Java version, startup command for Forge/NeoForge/Fabric. Accepting the EULA must stay the user's own action: at most a prompt the user confirms | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 4 |
 | 15 | Fewer CurseForge calls, without caching (the terms forbid it) | idea | M | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 5, [Terms compliance](../.claude/CLAUDE.md#terms-compliance-2026-11-14) row 3 |
-| 16 | Admin-only "Create server from modpack": root admin picks pack, owner, node/allocation, egg and limits; the extension creates the server, waits for the egg install, then installs the pack. Ships one generic "Modpack server pack" egg. Startup command check and EULA stay manual. Shares its run engine with item 11 | in review (branch `server-creation`; built, live-checked, cleaned up) | L | plan merged as [#15](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/15) | [SERVER-CREATION-PLAN.md](SERVER-CREATION-PLAN.md) (design, open questions; the run engine is item 11's) |
+| 16 | Admin-only "Create server from modpack": root admin picks pack, owner, node/allocation, egg and limits; the extension creates the server, waits for the egg install, then installs the pack. Ships one generic "Modpack server pack" egg. Startup command check and EULA stay manual. Shares its run engine with item 11 | done, merged as [#19](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/19) (2026-12-08) | L | plan merged as [#15](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/15) | [SERVER-CREATION-PLAN.md](SERVER-CREATION-PLAN.md) (design, open questions; the run engine is item 11's) |
