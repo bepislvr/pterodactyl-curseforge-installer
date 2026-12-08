@@ -362,8 +362,12 @@ Chromium (Playwright's headless shell, `playwright-core` driving it) logged in a
 - Cleanup (RAN): root emptied (5 entries), temp server and allocation 25566 deleted with the panel's services; Wings
   volume and container gone; before/after snapshot identical (nodes, Forge egg, users, servers, allocations,
   subusers, 1 settings row, "Forge Modpack" `offline`). No raw API responses were kept.
-- Panel left on the PR #14 build. `.blueprint/dev` holds `git archive 4c9ab33`; the previous dev folder is in
-  `/var/www/pterodactyl/.blueprint/dev.bak-20261208`, kept until the owner merges.
+- Panel left on the PR #14 build. `.blueprint/dev` holds `git archive 4c9ab33`; the previous dev folder was kept in
+  `/var/www/pterodactyl/.blueprint/dev.bak-20261208` until the merge.
+
+Merged as PR #14 (squash, 0c53108, 2026-12-08, head 8d2c946; branch kept). After the merge (RAN): main's tree equals the
+PR head; `.blueprint/dev` (50 files) differs from main only in `README.md`, `.claude/CLAUDE.md` and `.github/TODO.md`,
+all docs, so no rebuild. Deleting `dev.bak-20261208` waits for the owner's OK.
 
 ## Live CurseForge run (2026-12-03, real API key)
 

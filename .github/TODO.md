@@ -19,7 +19,7 @@ Done: export hook removal (item 2), merged as [#10](https://github.com/bepislvr/
 Done: key encryption (item 3), merged as [#11](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/11) on 2026-12-04; the ID check passed with the encrypted key after the merge.
 Done: unrunnable-pack warning (item 4), merged as [#12](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/12) on 2026-12-04; live on Tensura (manifest warning) and Craftoria (size warning).
 
-Done: item 10, checked 2026-12-08. The weekly report of 2026-12-07 on issue [#4](https://github.com/bepislvr/pterodactyl-curseforge-installer/issues/4) records the live ID confirmation of 2026-12-03. Its Low findings 3-6 and the Wings minimum (now 1.13.0+) are handled in the weekly-report follow-ups PR ([details](../.claude/CLAUDE.md#weekly-report-follow-ups-2026-12-08)).
+Done: item 10, checked 2026-12-08. The weekly report of 2026-12-07 on issue [#4](https://github.com/bepislvr/pterodactyl-curseforge-installer/issues/4) records the live ID confirmation of 2026-12-03. Its Low findings 3-6 and the Wings minimum (now 1.13.0+) were handled in [#14](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/14), merged on 2026-12-08 ([details](../.claude/CLAUDE.md#weekly-report-follow-ups-2026-12-08)).
 
 All planned PRs are merged.
 
