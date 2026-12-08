@@ -17,4 +17,5 @@ Route::group([
     Route::post('/resolve', [ModpackInstallerController::class, 'resolve']);
     Route::post('/search', [ModpackInstallerController::class, 'search']);
     Route::post('/install', [ModpackInstallerController::class, 'install']);
+    Route::get('/install/status', [ModpackInstallerController::class, 'installStatus']);
 });

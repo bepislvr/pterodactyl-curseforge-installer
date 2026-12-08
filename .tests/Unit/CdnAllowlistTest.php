@@ -239,7 +239,7 @@ class CdnAllowlistTest extends ControllerTestCase
 
         $response = $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), new Server());
 
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(202, $response->getStatusCode());
         $this->assertSame('https://mediafilez.forgecdn.net/files/2002/100/ServerPack-1.0.zip', $installer->calls[0][1]);
     }
 
@@ -280,7 +280,7 @@ class CdnAllowlistTest extends ControllerTestCase
 
         $response = $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), new Server());
 
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(202, $response->getStatusCode());
         $this->assertSame([[
             '00000000-0000-0000-0000-000000000001',
             'https://edge.forgecdn.net/files/2002/100/Pack%20%232%20%5Bv1%5D%2Bserver%3F.zip',

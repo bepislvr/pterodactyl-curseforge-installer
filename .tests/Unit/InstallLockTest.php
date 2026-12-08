@@ -32,7 +32,7 @@ class InstallLockTest extends ControllerTestCase
         $server->uuid = '11111111-2222-3333-4444-555555555555';
 
         $this->assertSame('modpackinstaller:install-lock:11111111-2222-3333-4444-555555555555', ModpackInstallerController::installLockKey($server));
-        $this->assertSame(1800, ModpackInstallerController::INSTALL_LOCK_SECONDS);
+        $this->assertSame(3000, ModpackInstallerController::INSTALL_LOCK_SECONDS);
     }
 
     public function test_a_second_install_on_the_same_server_is_refused_while_the_first_runs(): void
@@ -51,7 +51,7 @@ class InstallLockTest extends ControllerTestCase
 
         $response = $this->controller($first)->install($this->request(self::INSTALL), $server);
 
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(202, $response->getStatusCode());
         $this->assertSame(422, $second->getStatusCode());
         $this->assertSame(
             'An installation is already running on this server. Wait for it to finish, then check the Files tab.',
@@ -76,7 +76,7 @@ class InstallLockTest extends ControllerTestCase
 
         $this->controller($first)->install($this->request(self::INSTALL), $server);
 
-        $this->assertSame(200, $second->getStatusCode());
+        $this->assertSame(202, $second->getStatusCode());
     }
 
     public function test_the_lock_is_released_after_a_successful_install(): void
@@ -84,9 +84,9 @@ class InstallLockTest extends ControllerTestCase
         $this->fakeInstallable();
         $server = new Server();
 
-        $this->assertSame(200, $this->controller()->install($this->request(self::INSTALL), $server)->getStatusCode());
+        $this->assertSame(202, $this->controller()->install($this->request(self::INSTALL), $server)->getStatusCode());
         $this->assertFalse($this->isLocked($server));
-        $this->assertSame(200, $this->controller()->install($this->request(self::INSTALL), $server)->getStatusCode());
+        $this->assertSame(202, $this->controller()->install($this->request(self::INSTALL), $server)->getStatusCode());
     }
 
     public function test_the_lock_is_released_when_curseforge_refuses(): void
@@ -107,7 +107,10 @@ class InstallLockTest extends ControllerTestCase
 
         $response = $this->controller($installer)->install($this->request(self::INSTALL), $server);
 
-        $this->assertSame('Download failed: boom', $this->body($response)['error']);
+        $this->assertSame(202, $response->getStatusCode());
+        $status = $this->jobStatus($server);
+        $this->assertSame('failed', $status['state']);
+        $this->assertSame('Download failed: boom', $status['message']);
         $this->assertFalse($this->isLocked($server));
     }
 
@@ -118,12 +121,50 @@ class InstallLockTest extends ControllerTestCase
         $installer = new RecordingInstaller();
         $installer->fail = new \LogicException('bug');
 
-        try {
-            $this->controller($installer)->install($this->request(self::INSTALL), $server);
-            $this->fail('The exception was swallowed.');
-        } catch (\LogicException $e) {
-            $this->assertFalse($this->isLocked($server));
-        }
+        // The job runs after the response, so nothing may escape it: it ends as a failed job with a generic message.
+        $this->assertSame(202, $this->controller($installer)->install($this->request(self::INSTALL), $server)->getStatusCode());
+
+        $this->assertFalse($this->isLocked($server));
+        $status = $this->jobStatus($server);
+        $this->assertSame('failed', $status['state']);
+        $this->assertSame('The install stopped because of an unexpected error on the panel. Check the Files tab before ' .
+            'trying again.', $status['message']);
+    }
+
+    public function test_the_lock_and_the_slot_are_held_until_the_job_has_finished(): void
+    {
+        $this->fakeInstallable();
+        $server = new Server();
+        $this->afterResponse->hold = true;
+
+        $this->assertSame(202, $this->controller()->install($this->request(self::INSTALL), $server)->getStatusCode());
+
+        // The response has gone out; the job has not run yet.
+        $this->assertTrue($this->isLocked($server));
+        $this->assertSame('running', $this->jobStatus($server)['state']);
+        $second = $this->controller()->install($this->request(self::INSTALL), $server);
+        $this->assertSame(422, $second->getStatusCode());
+
+        $this->afterResponse->runPending();
+
+        $this->assertFalse($this->isLocked($server));
+        $this->assertSame('installed', $this->jobStatus($server)['state']);
+    }
+
+    public function test_the_lock_is_released_at_once_when_the_install_is_refused_before_the_job(): void
+    {
+        $this->fakeInstallable();
+        $server = new Server();
+        $installer = new RecordingInstaller();
+        $installer->nameTaken = new InstallException('A file or folder named ServerPack-1.0.zip already exists in the server root.');
+        $this->afterResponse->hold = true;
+
+        $response = $this->controller($installer)->install($this->request(self::INSTALL), $server);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame([], $this->afterResponse->pending);
+        $this->assertFalse($this->isLocked($server));
+        $this->assertSame(['state' => 'none'], $this->jobStatus($server));
     }
 
     public function test_lookups_and_searches_are_not_blocked_by_a_running_install(): void

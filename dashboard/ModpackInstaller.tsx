@@ -77,9 +77,42 @@ const safeProjectUrl = (url: string | null | undefined): string | null =>
 const safeThumbnailUrl = (url: string | null | undefined): string | null =>
     typeof url === 'string' && /^https:\/\/([a-z0-9-]+\.)*(forgecdn\.net|curseforge\.com)\//i.test(url) ? url : null;
 
-// The shared axios instance times out after 20s, but /install blocks until Wings has downloaded and extracted the
-// pack. Match the backend's set_time_limit(900). The web server's own timeout (nginx fastcgi_read_timeout) still applies.
-const INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
+// /install only checks, looks the file up on CurseForge and starts the job; the download and extraction run on the
+// panel after the answer. That lookup can take a while on a slow connection, so allow more than axios' default 20 s.
+const START_TIMEOUT_MS = 60 * 1000;
+// How often the page asks the panel how the install is going (the status endpoint makes no CurseForge request).
+const POLL_MS = 2000;
+// Failed status requests in a row before the page stops asking.
+const MAX_POLL_FAILURES = 5;
+
+// The job state as GET .../install/status reports it. Only the extension's own values; no CurseForge data.
+interface JobStatus {
+    state: 'none' | 'running' | 'installed' | 'failed';
+    step?: string;
+    percent?: number | null;
+    message?: string | null;
+    warnings?: unknown;
+}
+
+const stepText = (job: JobStatus): string => {
+    switch (job.step) {
+        case 'downloading':
+            return typeof job.percent === 'number'
+                ? `The node is downloading the server pack (${job.percent}%)...`
+                : 'The node is downloading the server pack...';
+        case 'verifying':
+            return 'Checking the download...';
+        case 'extracting':
+            return 'Extracting the server pack into the server root...';
+        case 'cleaning_up':
+            return 'Removing the downloaded archive...';
+        default:
+            return 'Starting the install...';
+    }
+};
+
+const stringList = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((w: unknown): w is string => typeof w === 'string') : [];
 
 const ProjectLink = ({ url }: { url: string | null | undefined }) => {
     const href = safeProjectUrl(url);
@@ -126,6 +159,12 @@ const ModpackInstaller = () => {
     const [done, setDone] = useState<string | null>(null);
     // Problems after a successful install (e.g. the archive could not be removed). Shown with the success message.
     const [warnings, setWarnings] = useState<string[]>([]);
+    // The running install's current step, shown while the page polls.
+    const [progress, setProgress] = useState<string | null>(null);
+    const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const pollFailures = useRef(0);
+    // The file name from the /install answer, in memory only, for the success message. Unknown after a reload.
+    const installingFile = useRef<string | null>(null);
 
     // Fetch a page of results. `append` is true for "Load more". Older in-flight responses are ignored.
     const runSearch = useCallback(
@@ -208,6 +247,61 @@ const ModpackInstaller = () => {
         lookup(String(r.id));
     };
 
+    // Ask the panel how the server's install job is doing, and keep asking while it runs. A finished job's result is
+    // handed out once and then deleted on the panel.
+    const poll = useCallback(async () => {
+        pollTimer.current = null;
+        let job: JobStatus;
+        try {
+            ({ data: job } = await http.get(`${base(uuid)}/install/status`));
+            pollFailures.current = 0;
+        } catch (e) {
+            pollFailures.current += 1;
+            if (pollFailures.current >= MAX_POLL_FAILURES) {
+                setBusy(false);
+                setProgress(null);
+                setError({
+                    message:
+                        'Lost contact with the panel while the install was running. It may still be running: ' +
+                        'reload this page in a minute to see its result, or check the Files tab.',
+                });
+                return;
+            }
+            pollTimer.current = setTimeout(poll, POLL_MS);
+            return;
+        }
+
+        if (job.state === 'running') {
+            setBusy(true);
+            setProgress(stepText(job));
+            pollTimer.current = setTimeout(poll, POLL_MS);
+            return;
+        }
+
+        setBusy(false);
+        setProgress(null);
+        if (job.state === 'installed') {
+            const file = installingFile.current;
+            setDone(
+                `Installed ${file ?? 'the server pack'}. Check the Files tab, then restart or reinstall the server as ` +
+                    'your egg requires.'
+            );
+            setWarnings(stringList(job.warnings));
+        } else if (job.state === 'failed') {
+            setError({ message: typeof job.message === 'string' && job.message ? job.message : 'The install failed.' });
+        }
+        installingFile.current = null;
+    }, [uuid]);
+
+    // One status request when the page opens, so an install that is still running (or just finished) after a reload
+    // is shown. It asks only the panel, never CurseForge.
+    useEffect(() => {
+        poll();
+        return () => {
+            if (pollTimer.current) clearTimeout(pollTimer.current);
+        };
+    }, [poll]);
+
     const install = async () => {
         if (!resolved || selected === null) return;
         const ok = window.confirm(
@@ -220,31 +314,26 @@ const ModpackInstaller = () => {
         setError(null);
         setDone(null);
         setWarnings([]);
+        setProgress('Starting the install...');
         try {
             const { data } = await http.post(
                 `${base(uuid)}/install`,
                 { mod_id: resolved.modpack.id, server_pack_file_id: selected },
-                { timeout: INSTALL_TIMEOUT_MS }
+                { timeout: START_TIMEOUT_MS }
             );
-            setDone(`Installed ${data.file}. Check the Files tab, then restart or reinstall the server as your egg requires.`);
-            setWarnings(
-                Array.isArray(data.warnings) ? data.warnings.filter((w: unknown): w is string => typeof w === 'string') : []
-            );
+            installingFile.current = typeof data.file === 'string' ? data.file : null;
         } catch (e: any) {
-            const status = e?.response?.status;
-            if (status === 502 || status === 504 || e?.code === 'ECONNABORTED') {
-                // The web server (or the browser) stopped waiting, but the panel keeps running the install on the node.
-                setError({
-                    message:
-                        'The request timed out before the install finished. It may still be running on the node: ' +
-                        'check the Files tab in a few minutes before trying again.',
-                });
-            } else {
+            if (!(e?.code === 'ECONNABORTED' || e?.response?.status === 502 || e?.response?.status === 504)) {
+                setBusy(false);
+                setProgress(null);
                 setError(problemFrom(e));
+                return;
             }
-        } finally {
-            setBusy(false);
+            // No answer in time: the install may have started anyway. The status request below tells.
         }
+        pollFailures.current = 0;
+        if (pollTimer.current) clearTimeout(pollTimer.current);
+        pollTimer.current = setTimeout(poll, POLL_MS);
     };
 
     const trimmed = searchText.trim();
@@ -350,6 +439,11 @@ const ModpackInstaller = () => {
                 </div>
             </div>
 
+            {progress && (
+                <p role={'status'} aria-live={'polite'} className={'text-neutral-300 mb-4'}>
+                    {progress} You can leave this page; the install continues on the panel.
+                </p>
+            )}
             {error && <ProblemMessage problem={error} className={'mb-4'} />}
             {done && <p className={'text-green-400 mb-4'}>{done}</p>}
             {done &&

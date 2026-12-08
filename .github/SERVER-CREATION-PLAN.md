@@ -490,9 +490,36 @@ existing install, (2) egg + import, (3) admin creation, (4) warnings.
 - Whether the 2-run cap and per-server lock stay as they are when runs no longer occupy an nginx request.
 - The policy for a lost heartbeat: what the user is told, and whether the archive is cleaned up on the next run.
 
+## Decisions taken in item 11 (2026-12-08)
+
+The owner answered question 1 (in-process after the response; Wings downloads in the background; the browser polls a
+short status endpoint) and question 2 (the Java image tag is our own value). Question 3 no longer applies (no queue).
+For the rest of "Decide before item 11 is built", the plan's own recommendations were taken, with these details
+(the code is the reference: `app/InstallJobStore.php`, `app/WingsPackInstaller.php`, `app/AfterResponse.php`):
+- **Engine**: `AfterResponse::run()` registers the job with `app()->terminating()`. Same as section 3.
+- **Status schema**: key `modpackinstaller:job:<server uuid>` (one job per server; the per-server lock already allows
+  only one), not `run:<runId>`. Fields, and only these: `id` (16 random hex characters), `state` (`running`,
+  `installed`, `failed`), `step` (`starting`, `downloading`, `verifying`, `extracting`, `cleaning_up`, `done`), `percent`,
+  `message`, `warnings`, `startedAt`, `updatedAt`. Messages are our own sentences, not codes; Wings' messages are scrubbed
+  of the URL and file name. TTL 1 h while running, 10 min after the end.
+- **"Delete it when the job ends"**: the result is kept until the status endpoint has returned it once (or 10 min),
+  so the page can show it; then it is deleted. The locks are released when the job ends.
+- **Recovery after a reload**: the page asks the status endpoint once on load (no CurseForge call). No run ID in the URL
+  is needed, because the status is per server.
+- **Heartbeat**: every Wings progress poll (2 s), also a failed one. Stale after 120 s, or 960 s while extracting
+  (one blocking Wings call of up to 15 min). A stale job is reported as "stopped unexpectedly" and its state deleted;
+  locks are not released early, they expire (lock TTL 3000 s = 1800 s download deadline + 900 s extraction + margin).
+  A leftover archive is not cleaned up by the next run; the name check refuses the next install until the user deletes it.
+- **Cap and lock**: unchanged (2 installs per panel, 1 per server), now held until the job ends rather than the request.
+- **Server-page install** moved to the engine in the same PR (recommended: one engine).
+- Download deadline 30 min, then `DELETE /files/pull/{id}` and the partial file is deleted. 5 failed polls in a row:
+  stop waiting, delete nothing. Power state is checked again before extraction.
+- The `installing` / `install_failed` refusal is added to the server-page install (Wings reports `offline` during an egg
+  install); section 2's wait-for-egg-install remains for the admin flow.
+- Small-pack warning no longer names the size ("under 1 MiB"), because warnings are now stored in the job state and
+  the size comes from CurseForge. The delete-failure warning no longer names the file for the same reason.
+
 ## Found along the way (not part of this feature)
 
-- The test panel's `.env` is mode 0644 (RAN: `ls -la /var/www/pterodactyl`), so any local user can read `APP_KEY`, which
-  is what protects the stored CurseForge key since PR #11. Not checked whether Pterodactyl's install docs set its mode.
-  A README note ("chmod 640 .env") is worth considering.
-- A server named "PR14 temp (delete me)" (identifier `d6f5c4d2`) is still on the test panel (RAN: client server list).
+- Done in #17: README note on `.env` (root:www-data 640); the test panel's `.env` is now 640.
+- Done: the "PR14 temp" server was removed in the PR #14 cleanup. The test panel has no servers since 2026-12-08.

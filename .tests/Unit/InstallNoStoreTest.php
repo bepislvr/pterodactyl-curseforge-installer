@@ -36,8 +36,8 @@ class InstallNoStoreTest extends ControllerTestCase
 
         $response = $this->controller(new RecordingInstaller())->install($this->request(self::INSTALL), self::server());
 
-        $this->assertSame('installed', $this->body($response)['status']);
-        $this->assertNoStore($response, 200);
+        $this->assertSame('started', $this->body($response)['status']);
+        $this->assertNoStore($response, 202);
     }
 
     public function test_a_busy_server_lock_is_not_stored(): void
@@ -91,9 +91,22 @@ class InstallNoStoreTest extends ControllerTestCase
         $installer = new RecordingInstaller();
         $installer->fail = new InstallException('Download failed: node said no');
 
-        $response = $this->controller($installer)->install($this->request(self::INSTALL), self::server());
+        $this->assertNoStore($this->controller($installer)->install($this->request(self::INSTALL), self::server()), 202);
 
-        $this->assertSame('Download failed: node said no', $this->body($response)['error']);
-        $this->assertNoStore($response, 422);
+        $status = $this->controller($installer)->installStatus($this->request([]), self::server());
+        $this->assertSame('Download failed: node said no', $this->body($status)['message']);
+        $this->assertNoStore($status, 200);
+    }
+
+    public function test_every_status_answer_is_not_stored(): void
+    {
+        $this->fakeInstallable();
+        $this->afterResponse->hold = true;
+        $this->controller()->install($this->request(self::INSTALL), self::server());
+
+        $this->assertNoStore($this->controller()->installStatus($this->request([]), self::server()), 200); // running
+        $this->afterResponse->runPending();
+        $this->assertNoStore($this->controller()->installStatus($this->request([]), self::server()), 200); // finished
+        $this->assertNoStore($this->controller()->installStatus($this->request([]), self::server()), 200); // none
     }
 }

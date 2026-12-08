@@ -56,8 +56,12 @@ class InstallValidationTest extends ControllerTestCase
 
         $response = $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), new Server());
 
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame(['status' => 'installed', 'file' => 'ServerPack-1.0.zip', 'warnings' => []], $this->body($response));
+        $this->assertSame(202, $response->getStatusCode());
+        $body = $this->body($response);
+        $this->assertSame(['status' => 'started', 'file' => 'ServerPack-1.0.zip'], array_diff_key($body, ['jobId' => 1]));
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $body['jobId']);
+        $this->assertSame(['jobId' => $body['jobId'], 'state' => 'installed', 'step' => 'done', 'percent' => null,
+            'message' => null, 'warnings' => []], array_diff_key($this->jobStatus(new Server()), ['startedAt' => 1]));
         $this->assertCount(1, $installer->calls);
     }
 
@@ -67,7 +71,7 @@ class InstallValidationTest extends ControllerTestCase
 
         $response = $this->controller()->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), new Server());
 
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(202, $response->getStatusCode());
     }
 
     public function test_a_path_in_the_file_name_is_reduced_to_its_last_part(): void

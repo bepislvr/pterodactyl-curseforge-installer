@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Orchestra\Testbench\TestCase;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\CurseForgeClient;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\InstallException;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\InstallJobStore;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ModpackInstallerController;
 use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\Client\BlueprintClientLibrary;
 use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\FakeDb;
@@ -26,10 +28,11 @@ use Pterodactyl\Models\Server;
  *  - a 429 gives a clear message and is not retried;
  *  - an author's "no third-party distribution" setting is honoured at lookup and at install time.
  *
- * Two things, and only these, may be stored: the install locks. While an install runs, the cache holds exactly two
- * entries: the per-server lock, named after the server's UUID, and one panel-wide install slot, named by its number.
- * The value of each is Laravel's random owner token. Both are gone when the install ends. Anything else in the cache,
- * at any time, fails these tests.
+ * Three things, and only these, may be stored: the two install locks and the install job's state. While an install
+ * runs, the cache holds exactly three entries: the per-server lock, named after the server's UUID; one panel-wide
+ * install slot, named by its number (each holding Laravel's random owner token); and the job state, named after the
+ * server's UUID, holding only InstallJobStore's own fields with no CurseForge data. The locks are gone when the job
+ * ends, the job state once the status endpoint has reported the result. Anything else in the cache fails these tests.
  *
  * All HTTP is faked; preventStrayRequests() fails the test on any real request.
  */
@@ -49,6 +52,9 @@ class TermsComplianceTest extends TestCase
     private string $storage;
     /** @var array<int,string> */
     private array $cacheWrites = [];
+    /** @var array<int,mixed> values of the cache writes, same order */
+    private array $cacheValues = [];
+    private DeferredAfterResponse $afterResponse;
     /** @var array<int,string> */
     private array $queries = [];
     /** @var array<int,string> */
@@ -79,9 +85,11 @@ class TermsComplianceTest extends TestCase
         FakeDb::$data = [];
         $this->seedEncryptedKey(self::KEY);
         Http::preventStrayRequests();
+        $this->afterResponse = new DeferredAfterResponse();
 
         Event::listen(KeyWritten::class, function (KeyWritten $e) {
             $this->cacheWrites[] = $e->key;
+            $this->cacheValues[] = $e->value;
         });
         Event::listen(QueryExecuted::class, function (QueryExecuted $e) {
             $this->queries[] = $e->sql;
@@ -162,8 +170,31 @@ class TermsComplianceTest extends TestCase
     {
         return new ModpackInstallerController(
             new CurseForgeClient(new BlueprintClientLibrary()),
-            $installer ?? new RecordingInstaller()
+            $installer ?? new RecordingInstaller(),
+            new InstallJobStore(),
+            $this->afterResponse
         );
+    }
+
+    /** GET .../install/status, as the page polls it. Reading a finished job deletes it. */
+    private function jobStatus(Server $server): JsonResponse
+    {
+        return $this->controller()->installStatus($this->request([]), $server);
+    }
+
+    /** The only fields a job state may hold. */
+    private const JOB_FIELDS = ['id', 'state', 'step', 'percent', 'message', 'warnings', 'startedAt', 'updatedAt'];
+
+    /** A job state as written to the cache: our own fields only, and no CurseForge data or key anywhere in it. */
+    private function assertCleanJobState(mixed $value): void
+    {
+        $this->assertIsArray($value, 'A job state must be an array of our own fields.');
+        $this->assertSame([], array_diff(array_keys($value), self::JOB_FIELDS), 'A job state may hold only its own fields.');
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $value['id']);
+        $flat = serialize($value);
+        foreach ([...self::CANARIES, self::KEY, 'forgecdn', 'curseforge.com', '.zip'] as $canary) {
+            $this->assertStringNotContainsString($canary, $flat, "The job state holds \"$canary\".");
+        }
     }
 
     private function request(array $body): Request
@@ -216,8 +247,12 @@ class TermsComplianceTest extends TestCase
     /** Fails if anything was written to cache, database or logs, or if a canary or the key is in any stored file. */
     private function assertNothingPersisted(): void
     {
-        $this->assertSame([], $this->cacheWrites, 'CurseForge data must not be cached.');
-        $this->assertSame([], $this->cacheFiles(), 'The cache must be empty once a request has ended (the install lock included).');
+        // The job state is the only cache write allowed, and only with our own fields.
+        foreach ($this->cacheWrites as $i => $key) {
+            $this->assertMatchesRegularExpression('/^modpackinstaller:job:[0-9a-f-]{36}$/', $key, 'CurseForge data must not be cached.');
+            $this->assertCleanJobState($this->cacheValues[$i]);
+        }
+        $this->assertSame([], $this->cacheFiles(), 'The cache must be empty once the job has ended and its result was read (locks included).');
         $this->assertSame([], $this->queries, 'CurseForge data must not be written to the database.');
         $this->assertSame([], $this->logged, 'CurseForge data must not be logged.');
         $this->assertSame([self::RECORD], array_keys(FakeDb::$data), 'Only the API key may be in the extension\'s settings.');
@@ -297,35 +332,52 @@ class TermsComplianceTest extends TestCase
         $installer->during = function () use (&$during) {
             $during = array_map(fn (string $path) => [$path, file_get_contents($path)], $this->cacheFiles());
         };
+        // The job runs after the response; hold it to look at the response first.
+        $this->afterResponse->hold = true;
 
         $response = $this->controller($installer)->install(
             $this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]),
             $server
         );
+        $this->assertSame(202, $response->getStatusCode());
+        // The response names the file (it goes to the browser, with no-store); the stored job state does not.
+        $this->assertSame('CANARY-FILE-ab12.zip', $this->body($response)['file']);
+        $this->afterResponse->runPending();
 
-        // The two permitted entries: the per-server lock, named from the server's UUID alone, and the first
-        // panel-wide install slot, named by its number. Each holds an expiry time and a random 16-character owner
-        // token. Nothing else may be there.
+        // The three permitted entries: the per-server lock, named from the server's UUID alone, and the first
+        // panel-wide install slot, named by its number, each holding an expiry time and a random 16-character owner
+        // token; and the job state, named from the server's UUID alone. Nothing else may be there.
         $lockKey = 'modpackinstaller:install-lock:' . $server->uuid;
         $slotKey = 'modpackinstaller:install-slot:0';
+        $jobKey = 'modpackinstaller:job:' . $server->uuid;
         $this->assertSame($lockKey, ModpackInstallerController::installLockKey($server));
         $this->assertSame($slotKey, ModpackInstallerController::installSlotKey(0));
+        $this->assertSame($jobKey, InstallJobStore::key($server));
         $this->assertIsArray($during, 'The installer was never called.');
-        $this->assertCount(2, $during, 'Exactly two cache entries may exist during an install: the two locks.');
         $this->assertEqualsCanonicalizing(
-            [$this->lockFileFor($lockKey), $this->lockFileFor($slotKey)],
+            [$this->lockFileFor($lockKey), $this->lockFileFor($slotKey), $this->cacheFileFor($jobKey)],
             array_column($during, 0),
-            'The only cache entries must be the install lock and the install slot.'
+            'The only cache entries during an install must be the install lock, the install slot and the job state.'
         );
         foreach ($during as [$path, $content]) {
-            $this->assertMatchesRegularExpression('/^\d{10}s:16:"[A-Za-z0-9]{16}";$/', $content,
-                'A lock may hold an expiry time and a random owner token, nothing else.');
+            if ($path === $this->cacheFileFor($jobKey)) {
+                $this->assertCleanJobState(unserialize(substr($content, 10)));
+            } else {
+                $this->assertMatchesRegularExpression('/^\d{10}s:16:"[A-Za-z0-9]{16}";$/', $content,
+                    'A lock may hold an expiry time and a random owner token, nothing else.');
+            }
             foreach ([...self::CANARIES, self::KEY] as $canary) {
                 $this->assertStringNotContainsString($canary, $content);
             }
         }
 
-        $this->assertSame(200, $response->getStatusCode());
+        // The finished job waits for the page, then is gone once read.
+        $status = $this->jobStatus($server);
+        $this->assertSame('installed', $this->body($status)['state']);
+        foreach ([...self::CANARIES, self::KEY] as $canary) {
+            $this->assertStringNotContainsString($canary, $status->getContent());
+        }
+        $this->assertSame(['state' => 'none'], $this->body($this->jobStatus($server)));
         $this->assertSame([[
             '00000000-0000-0000-0000-000000000001',
             'https://mediafilez.forgecdn.net/files/2002/canary-cdn-path-3d9/CANARY-FILE-ab12.zip',
@@ -366,12 +418,106 @@ class TermsComplianceTest extends TestCase
 
         $first = $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), $server);
 
-        $this->assertSame(200, $first->getStatusCode());
+        $this->assertSame(202, $first->getStatusCode());
         $this->assertSame(422, $second->getStatusCode());
+        $this->jobStatus($server);
         $this->assertStringContainsString('already running', $this->body($second)['error']);
         // Two API calls and the CDN checks of the first install; the refused one sent nothing.
         Http::assertSentCount(4);
         $this->assertNothingPersisted();
+    }
+
+    public function test_the_status_endpoint_stores_and_returns_no_curseforge_data_in_any_state(): void
+    {
+        $this->fakeCurseForge();
+        $server = new Server();
+        $installer = new RecordingInstaller();
+        $seen = [];
+        $installer->during = function () use (&$seen, $server) {
+            $seen[] = $this->jobStatus($server)->getContent(); // while running, after every progress step
+        };
+        $this->afterResponse->hold = true;
+
+        $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), $server);
+        $seen[] = $this->jobStatus($server)->getContent(); // started, job not run yet
+        $this->afterResponse->runPending();
+        $seen[] = $this->jobStatus($server)->getContent(); // finished
+        $seen[] = $this->jobStatus($server)->getContent(); // gone
+
+        $this->assertStringContainsString('"step":"starting"', $seen[0]);
+        $this->assertStringContainsString('"state":"running"', $seen[1]);
+        $this->assertStringContainsString('"step":"cleaning_up"', $seen[1]);
+        $this->assertStringContainsString('"state":"installed"', $seen[2]);
+        $this->assertSame('{"state":"none"}', $seen[3]);
+        foreach ($seen as $answer) {
+            foreach ([...self::CANARIES, self::KEY, 'forgecdn', '.zip'] as $canary) {
+                $this->assertStringNotContainsString($canary, $answer);
+            }
+        }
+        $this->assertNotEmpty($this->cacheWrites);
+        $this->assertNothingPersisted();
+    }
+
+    public function test_a_failure_message_that_names_the_file_or_url_is_scrubbed_before_it_is_stored(): void
+    {
+        $this->fakeCurseForge();
+        $server = new Server();
+        $installer = new RecordingInstaller();
+        $url = 'https://mediafilez.forgecdn.net/files/2002/canary-cdn-path-3d9/CANARY-FILE-ab12.zip';
+        $installer->fail = new InstallException("Download failed: could not fetch $url into CANARY-FILE-ab12.zip");
+        $installer->warnings = ['CANARY-FILE-ab12.zip was left behind'];
+
+        $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), $server);
+        $status = $this->body($this->jobStatus($server));
+
+        $this->assertSame('failed', $status['state']);
+        $this->assertSame('Download failed: could not fetch the archive into the archive', $status['message']);
+        $this->assertNothingPersisted();
+    }
+
+    public function test_warnings_that_name_the_file_are_scrubbed_before_they_are_stored(): void
+    {
+        $this->fakeCurseForge();
+        $server = new Server();
+        $installer = new RecordingInstaller();
+        $installer->warnings = ['CANARY-FILE-ab12.zip was left behind'];
+
+        $this->controller($installer)->install($this->request(['mod_id' => 1001, 'server_pack_file_id' => 2002]), $server);
+
+        $this->assertSame(['the archive was left behind'], $this->body($this->jobStatus($server))['warnings']);
+        $this->assertNothingPersisted();
+    }
+
+    public function test_the_detector_notices_curseforge_data_in_a_job_state(): void
+    {
+        Cache::put('modpackinstaller:job:00000000-0000-0000-0000-000000000001', [
+            'id' => '0123456789abcdef', 'state' => 'failed', 'message' => 'CANARY-FILE-ab12.zip failed',
+        ], 60);
+        Cache::forget('modpackinstaller:job:00000000-0000-0000-0000-000000000001');
+        try {
+            $this->assertNothingPersisted();
+        } catch (\PHPUnit\Framework\ExpectationFailedException $e) {
+            $this->assertStringContainsString('CANARY-FILE-ab12', $e->getMessage());
+
+            return;
+        }
+        $this->fail('CurseForge data in a job state was not noticed.');
+    }
+
+    public function test_the_detector_notices_an_unknown_field_in_a_job_state(): void
+    {
+        Cache::put('modpackinstaller:job:00000000-0000-0000-0000-000000000001', [
+            'id' => '0123456789abcdef', 'state' => 'running', 'fileId' => 2002,
+        ], 60);
+        Cache::forget('modpackinstaller:job:00000000-0000-0000-0000-000000000001');
+        try {
+            $this->assertNothingPersisted();
+        } catch (\PHPUnit\Framework\ExpectationFailedException $e) {
+            $this->assertStringContainsString('only its own fields', $e->getMessage());
+
+            return;
+        }
+        $this->fail('An unknown field in a job state was not noticed.');
     }
 
     public function test_the_api_key_is_only_sent_to_the_curseforge_api_host(): void

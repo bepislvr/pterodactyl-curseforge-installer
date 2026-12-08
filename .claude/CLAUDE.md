@@ -657,6 +657,44 @@ CurseForge API calls in total: 4 (RAN, counted per response); CDN HEAD requests:
 200 chain). Plus 2 for the post-merge ID check of PR #11. A normal runnable pack (no warning) was not re-run live;
 that case is covered by unit tests only.
 
+## Background install (2026-12-08, branch background-install)
+
+Item 11 / roadmap 3, with the owner's answers to the plan (in-process after the response, Wings background pull, the
+browser polls). Decisions and the status schema: `.github/SERVER-CREATION-PLAN.md`, "Decisions taken in item 11".
+
+What changed:
+- `POST /install` does the quick part in the request: permission, validation, refusal when the server's `status` is
+  `installing` or `install_failed` (Wings reports `offline` during an egg install), per-server lock, slot, power state,
+  CurseForge lookup and CDN check, URL check, `assertNameFree()` (its message names the file, so it is only ever in this
+  response). Then it writes the job state and answers `202 {status, jobId, file}`.
+- The job runs after the response through `AfterResponse` (`app()->terminating()`), in the same PHP-FPM worker:
+  `WingsPackInstaller::pullAndExtract()` with `foreground: false`, polling `GET /files/pull` every 2 s, deadline 30 min
+  (then `DELETE /files/pull/{id}` and the partial file is deleted), 5 failed polls in a row = stop waiting and delete
+  nothing, size check, power state again, decompress, delete, setup warnings. Locks are released when the job ends.
+- `GET /install/status` (`file.create`, same server, `no-store`): the job state from `InstallJobStore`, a finished job
+  reported once then deleted; a running job without a heartbeat for 120 s (960 s while extracting) is reported as
+  stopped and deleted. No CurseForge request.
+- Job state: our own fields only (`InstallJobStore::KEYS`), messages free of CurseForge data: WingsPackInstaller writes
+  generic texts, scrubs Wings' messages (`scrub()`), and the controller scrubs again. The small-pack warning no longer
+  names the size; the delete-failure warning no longer names the file.
+- Page: start request with a 60 s timeout, then polls every 2 s and shows the step and percent; one status request on
+  page load picks up a running job. The 504 "may still be running" path is gone.
+- Lock TTL 1800 -> 3000 s.
+
+Tests (RAN): 369 tests. New `InstallJobTest` (20: each state, read once, 10 min result TTL, heartbeat limits, old job
+cannot overwrite a newer one, field allow-list, `installing` / `install_failed` refused before any lock, Wings or
+CurseForge request, status needs `file.create`, per-server isolation, status makes no outside request, cap with two
+held jobs, nothing scheduled on refusal). `WingsPackInstallerTest` rewritten for the background pull (deadline,
+lost contact, heartbeat on failed polls, start refused or unconfirmed, server started during download, scrub).
+`TermsComplianceTest` +5 (job state is the only cache write allowed and holds no canary, status answers in every state
+hold no canary, failure messages and warnings that name the file or URL are scrubbed, two detector self-tests).
+Test doubles: `DeferredAfterResponse` runs the job at once or holds it. Fifteen deliberate breakages (installing
+refusal removed, locks released at handover, file name stored, no scrub, no cancel or no delete at the deadline, result
+kept after read, status without permission or cacheable, stale never detected, no heartbeat on failed poll, no power
+re-check, extra field stored, foreground pull, locks not released after a throwable) are each caught.
+
+Not yet run: `blueprint -build`, `tsc`, and the live check through the browser (Craftoria and a pack over 300 s).
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
 **Remaining work for Claude/code is tracked in `.github/TODO.md`** (status, size, planned PR, link back here). This
@@ -692,7 +730,8 @@ Not yet verified (tests, no code; deferred by the owner):
   not reproduced.
 - PHP-FPM: `pm.max_children = 5` on the test VM (RAN: `/etc/php/8.5/fpm/pool.d/www.conf:127`). Each install holds a
   worker for up to 900 s. Documented in the README; PR 2 adds the 2-install cap. Not load-tested.
-- Packs over about 1 GB pass nginx's 300 s at the measured ~3.5 MB/s. The real fix is roadmap item 3 (polling Wings).
+- Packs over about 1 GB pass nginx's 300 s at the measured ~3.5 MB/s. The real fix is roadmap item 3 (polling Wings),
+  implemented on branch `background-install`; live check pending.
 
 Owner's own items:
 - Questions for CurseForge (T 3.1 saving, distribution classification, key per installation, quota, competing or
@@ -769,7 +808,8 @@ Code rules:
 
 1. Optional "backup before install" using Pterodactyl's backup service.
 2. Optional wipe of the server root (with confirmation and disk-space check).
-3. Poll Wings for pull status instead of a blocking `foreground` pull.
+3. Poll Wings for pull status instead of a blocking `foreground` pull. Done on branch `background-install` (see
+   "Background install").
 4. Per-egg handling: set Java version, adjust startup command for Forge/NeoForge/Fabric. Accepting the EULA stays the
    user's own action: at most a prompt the user confirms, never automatic.
 5. Fewer CurseForge calls, without caching (the API terms forbid saving or caching API data; see "Terms compliance").

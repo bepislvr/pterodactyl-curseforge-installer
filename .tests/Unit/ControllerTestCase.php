@@ -7,9 +7,11 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Orchestra\Testbench\TestCase;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\CurseForgeClient;
+use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\InstallJobStore;
 use Pterodactyl\BlueprintFramework\Extensions\modpackinstaller\ModpackInstallerController;
 use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\Client\BlueprintClientLibrary;
 use Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\FakeDb;
+use Pterodactyl\Models\Server;
 
 /**
  * Shared set-up for tests that drive the controller with a faked CurseForge API and a recording stand-in for
@@ -34,6 +36,8 @@ abstract class ControllerTestCase extends TestCase
         parent::setUp();
         FakeDb::$data = [];
         $this->seedEncryptedKey(static::KEY);
+        $this->afterResponse = new DeferredAfterResponse();
+        $this->jobs = new InstallJobStore();
         Http::preventStrayRequests();
     }
 
@@ -78,12 +82,25 @@ abstract class ControllerTestCase extends TestCase
         ]);
     }
 
+    /** Runs (or holds) the install jobs of the controllers this test builds. */
+    protected DeferredAfterResponse $afterResponse;
+
+    protected InstallJobStore $jobs;
+
     protected function controller(?RecordingInstaller $installer = null): ModpackInstallerController
     {
         return new ModpackInstallerController(
             new CurseForgeClient(new BlueprintClientLibrary()),
-            $installer ?? new RecordingInstaller()
+            $installer ?? new RecordingInstaller(),
+            $this->jobs,
+            $this->afterResponse
         );
+    }
+
+    /** GET .../install/status for this server, as the page polls it. */
+    protected function jobStatus(Server $server, ?RecordingInstaller $installer = null): array
+    {
+        return $this->body($this->controller($installer)->installStatus($this->request([]), $server));
     }
 
     protected function request(array $body): Request

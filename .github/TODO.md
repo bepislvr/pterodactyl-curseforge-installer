@@ -21,9 +21,11 @@ Done: unrunnable-pack warning (item 4), merged as [#12](https://github.com/bepis
 
 Done: item 10, checked 2026-12-08. The weekly report of 2026-12-07 on issue [#4](https://github.com/bepislvr/pterodactyl-curseforge-installer/issues/4) records the live ID confirmation of 2026-12-03. Its Low findings 3-6 and the Wings minimum (now 1.13.0+) were handled in [#14](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/14), merged on 2026-12-08 ([details](../.claude/CLAUDE.md#weekly-report-follow-ups-2026-12-08)).
 
-In review: key-removal note, `.env` permission note and rename to "Modpack Installer" (branch `key-removal-and-rename`, [details](../.claude/CLAUDE.md#key-removal-note-and-rename-2026-12-08-branch-key-removal-and-rename)).
+Done: key-removal note, removal hook, `.env` permission note and rename to "Modpack Installer", merged as [#17](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/17) on 2026-12-08 ([details](../.claude/CLAUDE.md#key-removal-note-and-rename-2026-12-08-branch-key-removal-and-rename)).
 
-All other planned PRs are merged.
+In review: item 11, background install with progress (branch `background-install`, [details](../.claude/CLAUDE.md#background-install-2026-12-08-branch-background-install)).
+
+Next: item 16, server creation (Part 3), after item 11 is merged.
 
 ## Verification still to do (tests only, no code)
 
@@ -40,9 +42,9 @@ All other planned PRs are merged.
 
 | # | Item | Status | Size | PR | Details |
 |---|---|---|---|---|---|
-| 11 | Poll Wings for pull status instead of a blocking foreground pull; fixes packs over about 1 GB hitting nginx's 300 s (follow-up b) | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 3, [Live CurseForge run](../.claude/CLAUDE.md#live-curseforge-run-2026-12-03-real-api-key) (follow-up b) |
+| 11 | Poll Wings for pull status instead of a blocking foreground pull; fixes packs over about 1 GB hitting nginx's 300 s (follow-up b) | done (in review) | L | branch `background-install` | [Background install](../.claude/CLAUDE.md#background-install-2026-12-08-branch-background-install), [plan](SERVER-CREATION-PLAN.md#decisions-taken-in-item-11-2026-12-08) |
 | 12 | Optional backup before install, using Pterodactyl's backup service | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 1 |
 | 13 | Optional wipe of the server root, with confirmation and a disk-space check | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 2 |
 | 14 | Per-egg handling: Java version, startup command for Forge/NeoForge/Fabric. Accepting the EULA must stay the user's own action: at most a prompt the user confirms | idea | L | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 4 |
 | 15 | Fewer CurseForge calls, without caching (the terms forbid it) | idea | M | none | [Roadmap](../.claude/CLAUDE.md#roadmap-after-it-works) item 5, [Terms compliance](../.claude/CLAUDE.md#terms-compliance-2026-11-14) row 3 |
-| 16 | Admin-only "Create server from modpack": root admin picks pack, owner, node/allocation, egg and limits; the extension creates the server, waits for the egg install, then installs the pack. Ships one generic "Modpack server pack" egg. Startup command check and EULA stay manual. Shares its run engine with item 11 | planning (scoping PR open) | L | Plan: admin-only server creation (scoping) | [SERVER-CREATION-PLAN.md](SERVER-CREATION-PLAN.md) (design, open questions, what to decide before item 11) |
+| 16 | Admin-only "Create server from modpack": root admin picks pack, owner, node/allocation, egg and limits; the extension creates the server, waits for the egg install, then installs the pack. Ships one generic "Modpack server pack" egg. Startup command check and EULA stay manual. Shares its run engine with item 11 | next (after item 11) | L | plan merged as [#15](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/15) | [SERVER-CREATION-PLAN.md](SERVER-CREATION-PLAN.md) (design, open questions; the run engine is item 11's) |
