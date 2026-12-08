@@ -53,8 +53,10 @@ The three dot folders are dev-only. `blueprint -export` skips top-level dot fold
 
 ## Install (dev)
 
-Requires Pterodactyl panel **1.15.3 or newer** (security release) and Wings **1.12.3 or newer** (CVE-2026-54593 let
-subusers upload without `file.create`, the permission this extension relies on). Tested with Wings 1.13.6.
+Requires Pterodactyl panel **1.15.3 or newer** (security release) and Wings **1.13.0 or newer**. Older Wings versions
+have known security flaws: CVE-2026-54593 (subusers could upload without `file.create`, the permission this extension
+relies on; fixed in Wings 1.12.2), CVE-2026-52855 (node secrets exposed through egg configuration files; fixed in 1.12.3)
+and CVE-2026-52856 (SFTP denial of service; fixed in 1.13.0). Tested with Wings 1.13.6.
 
 1. Install Blueprint on your panel and enable developer mode.
 2. Copy this repo into the panel's Blueprint dev folder (`.blueprint/dev`), then run `blueprint -build`.

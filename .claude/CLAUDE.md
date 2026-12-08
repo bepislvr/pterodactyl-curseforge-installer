@@ -293,10 +293,38 @@ Open items that code cannot settle:
   it has the same 60 advisory IDs (1 critical, 13 high, 23 medium, 6 low, 17 unrated).
 - All 60 are in Pterodactyl's own dependencies, not in this extension, which adds no PHP dependencies. Operators
   cannot clear them by updating the panel to 1.15.3. The reason to upgrade to 1.15.3 is its code fix
-  (`DatabaseRepository`, "Fixes unescaped wildcard"). The README requires panel 1.15.3+ and Wings 1.12.3+.
+  (`DatabaseRepository`, "Fixes unescaped wildcard"). The README requires panel 1.15.3+ and Wings 1.13.0+ (raised from 1.12.3+ on 2026-12-08, see "Wings CVEs").
 - No open pterodactyl/panel PR or issue updates these dependencies (searched 2026-12-03).
 - Wings v1.13.6 (2026-12-01, no release notes) adds egg file-denylist checks to the file endpoints and to compression.
   The live CurseForge run below used Wings 1.13.5.
+
+## Wings CVEs (2026-12-08; READ: GitHub advisory API)
+
+Prompted by the weekly report of 2026-12-07 (issue #4), which asked whether CVE-2026-52855 affects the README minimum.
+Fixed Wings versions per the GitHub advisories:
+- CVE-2026-54593 / GHSA-8r6w-3qq5-4p4r (high; subuser upload without `file.create`): Wings 1.12.2 (panel 1.12.3). The
+  README used to cite it as the reason for Wings 1.12.3+, which was wrong.
+- CVE-2026-52855 / GHSA-pfvc-3p5h-x7h6 (critical; node secrets exposed through egg config-file templating): Wings 1.12.3.
+- CVE-2026-52856 / GHSA-ghrq-5wpp-hxx5 (high; SFTP handshake denial of service): Wings 1.13.0.
+Owner decided 2026-12-08: the README requires Wings 1.13.0+. None of these is in the extension's own code path; tested
+versions are 1.13.5 and 1.13.6 only.
+
+## Weekly report follow-ups (2026-12-08)
+
+From the 2026-12-07 report on issue #4 (Low findings):
+- Finding 3 (roadmap still said "accept EULA"): roadmap item 4 reworded.
+- Finding 4 (check-then-act gap on the archive name): accepted risk, no code change. The root listing before the pull
+  and the pull itself are not atomic. If the same user creates a file with the archive's exact name in between and the
+  download then fails, the cleanup after the failed download deletes that file. Needs `file.create` on that server, a
+  precise race and a failed download, and only affects the user's own server.
+- Finding 5 (`/install` answers without `Cache-Control: no-store`): fixed. `install()` now wraps every answer, success
+  and error, in `noStore()`. `InstallNoStoreTest` (6 tests, RAN) covers success, server lock busy, slots full, running
+  server, unreachable node and failed download; removing the wrap fails all 6.
+- Finding 6 (thumbnail `<img src>` had no client-side guard): fixed. `safeThumbnailUrl()` in the React page allows https
+  on forgecdn.net / curseforge.com only, like the backend's `isAllowedDownloadUrl()`; anything else shows the empty
+  placeholder. Checked by reading (no JS test runner).
+- The report's two Medium findings (terms date check and PHPUnit/composer audit could not run) are about the scheduled
+  run's own permissions and network, not the code.
 
 ## Live CurseForge run (2026-12-03, real API key)
 
@@ -632,5 +660,6 @@ Done 2026-12-03:
 1. Optional "backup before install" using Pterodactyl's backup service.
 2. Optional wipe of the server root (with confirmation and disk-space check).
 3. Poll Wings for pull status instead of a blocking `foreground` pull.
-4. Per-egg handling: accept EULA, set Java version, adjust startup command for Forge/NeoForge/Fabric.
+4. Per-egg handling: set Java version, adjust startup command for Forge/NeoForge/Fabric. Accepting the EULA stays the
+   user's own action: at most a prompt the user confirms, never automatic.
 5. Fewer CurseForge calls, without caching (the API terms forbid saving or caching API data; see "Terms compliance").
