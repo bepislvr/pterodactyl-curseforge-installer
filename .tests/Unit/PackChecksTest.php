@@ -92,6 +92,37 @@ class PackChecksTest extends TestCase
         $this->assertSame([], StartScriptDetector::candidates([$f('LAUNCH.SH')]));
     }
 
+    /** Root layouts seen live on 2026-12-08 (part B): helper scripts are simply not in the list of start names. */
+    public function test_real_root_layouts_pick_one_known_start_name_or_none(): void
+    {
+        $f = fn (string $n) => ['name' => $n, 'file' => true, 'directory' => false];
+        $d = fn (string $n) => ['name' => $n, 'file' => false, 'directory' => true];
+        // SkyFactory 4: three .sh scripts, one known start name.
+        $sf4 = [$f('Install.bat'), $f('Install.sh'), $f('ServerStart.bat'), $f('ServerStart.sh'), $f('settings.bat'), $f('settings.sh'), $d('config'), $d('mods')];
+        $this->assertSame(['ServerStart.sh'], StartScriptDetector::candidates($sf4));
+        $this->assertSame('ServerStart.sh', StartScriptDetector::pick($sf4));
+        // Prominence II: install_java.sh is a helper, start.sh the start name.
+        $p2 = [$f('install_java.sh'), $f('start.bat'), $f('start.sh'), $f('manifest.json'), $d('mods')];
+        $this->assertSame('start.sh', StartScriptDetector::pick($p2));
+        // Craftoria: one .sh.
+        $this->assertSame('startserver.sh', StartScriptDetector::pick([$f('startserver.bat'), $f('startserver.sh'), $f('README.md')]));
+        // Tensura: no script at all.
+        $this->assertNull(StartScriptDetector::pick([$f('manifest.json'), $f('modlist.html'), $d('overrides')]));
+        // Two known start names: none is chosen, whatever the helpers around them.
+        $this->assertNull(StartScriptDetector::pick([...$sf4, $f('run.sh')]));
+        $this->assertNull(StartScriptDetector::pick([$f('start.sh'), $f('ServerStart.sh'), $f('install_java.sh')]));
+        // Only helpers: none.
+        $this->assertNull(StartScriptDetector::pick([$f('Install.sh'), $f('settings.sh'), $f('install_java.sh'), $f('variables.sh')]));
+    }
+
+    public function test_the_list_of_start_names_is_exactly_this(): void
+    {
+        $this->assertSame([
+            'startserver.sh', 'serverstart.sh', 'start.sh', 'start-server.sh', 'start_server.sh', 'server-start.sh',
+            'server_start.sh', 'launch.sh', 'launchserver.sh', 'launch-server.sh', 'run.sh', 'runserver.sh', 'run-server.sh',
+        ], StartScriptDetector::NAMES, 'Change README.md and .claude/CLAUDE.md together with this list.');
+    }
+
     public function test_manifest_format_classification(): void
     {
         $this->assertTrue(ZipListing::classify(['manifest.json', 'modlist.html', 'overrides/', 'overrides/mods/a.jar'])['manifestFormat']);

@@ -746,7 +746,14 @@ What changed:
   directory read by Range requests, bootstrap confirmation, no server pack, distribution disabled, cap), then
   `ServerCreationService`, 202 with a run ID; after the response: wait for the egg install (15 min), power state, the
   Part 2 install, start script detection (`StartScriptDetector`; one = set via `StartupModificationService` at admin
-  level, none/several = left empty with a message). Never starts the server, never touches the EULA. A failed run keeps
+  level, none/several = left empty with a message). Rule (READ, owner-approved 2026-12-08): candidates are root files
+  (not folders) whose name, ignoring case, is in `StartScriptDetector::NAMES` (startserver, serverstart, start,
+  start-server, start_server, server-start, server_start, launch, launchserver, launch-server, run, runserver,
+  run-server, each `.sh`) and match the egg variable's pattern (lower-case `.sh`). Helpers (Install.sh, settings.sh,
+  install_java.sh, ...) are not in the list, so they never count. Exactly one candidate is set; zero or two or more
+  leave the variable empty. Real layouts from part B (SkyFactory 4 -> ServerStart.sh, Prominence II -> start.sh,
+  Craftoria -> startserver.sh, Tensura -> none) and two-known-names cases are in `PackChecksTest`; the run's
+  none/several message in `ServerCreationTest`. `test_the_list_of_start_names_is_exactly_this` pins the list. Never starts the server, never touches the EULA. A failed run keeps
   the server; `deleteServer()` needs a failed run and the typed name.
 - Range read failure (owner, 2026-12-08): only a manifest confirmed by the Range read refuses. Any other failure
   creates the server with `contentsChecked: false` and a note on the form; after the install, a root `manifest.json`

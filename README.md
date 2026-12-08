@@ -53,9 +53,14 @@ Modpack Installer). Normal users never see this; the endpoints carry the panel's
    first start) needs a ticked confirmation.
 4. **The run**: the server is created with the panel's own service, the panel's (empty) egg install runs and the run
    waits for it (up to 15 minutes; a failed egg install stops the run), then the pack is installed as on the server page
-   (background download with progress), then the start script is detected in the server root (`ServerStart.sh`,
-   `startserver.sh`, `start.sh`, `run.sh` and similar). Exactly one found: it is set as the egg's "Start script"
-   variable. None or several: the variable stays empty and the page says to set it on the server's Startup page.
+   (background download with progress), then the start script is detected in the server root. Rule: a file
+   (not a folder) directly in the root whose name, ignoring case, is one of these known start names: `startserver.sh`,
+   `serverstart.sh`, `start.sh`, `start-server.sh`, `start_server.sh`, `server-start.sh`, `server_start.sh`,
+   `launch.sh`, `launchserver.sh`, `launch-server.sh`, `run.sh`, `runserver.sh`, `run-server.sh` (and ending in a
+   lower-case `.sh`, as the egg variable requires). Other scripts (helpers such as `Install.sh`, `settings.sh`,
+   `install_java.sh`) are never candidates. Exactly one known start name found: it is set as the egg's "Start script"
+   variable (SkyFactory 4: `ServerStart.sh`; Prominence II: `start.sh`). None, or more than one: the variable stays
+   empty and the page says to set it on the server's Startup page.
 5. **The server is never started and the Minecraft EULA is never accepted.** Starting it, and accepting the EULA, stay
    the owner's own actions. If any step after creation fails, the server is kept and the page offers a "Delete this
    server" button (type the server's name to confirm). It is never deleted automatically.
