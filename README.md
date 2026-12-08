@@ -26,7 +26,41 @@ pack were re-run. See `.claude/CLAUDE.md` ("Live CurseForge run").
 - Packs whose author has disabled third-party distribution are not downloaded. The page says so and links to the
   pack's CurseForge page for a manual download.
 - The "server pack" badge in search results only reflects the pack's `latestFiles`; it can be absent for a pack that has older server packs. Selecting a pack checks the file list, up to 250 files (5 requests of 50). For a pack with more files, older server packs can be missing from the version list; if none is found in the first 250, the error says so.
-- No loader installation or startup command changes. The server pack's own scripts/egg handle that.
+- No loader installation or startup command changes on the server page. The server pack's own scripts/egg handle
+  that. The version list warns (never blocks) when the pack's loader or Minecraft version does not fit the server's
+  egg or Java image; a pack that names no loader gives no loader warning.
+- Admins only: [create a server from a modpack](#admin-create-a-server-from-a-modpack) on the extension's admin page.
+
+## Admin: create a server from a modpack
+
+Root administrators can create a new server from a modpack on the extension's admin page (Admin > Extensions >
+Modpack Installer). Normal users never see this; the endpoints carry the panel's admin middleware.
+
+1. **Import the egg** with the "Import egg" button (nothing imports it otherwise). It goes into the Minecraft nest as
+   "Modpack server pack": an install script that does nothing, a startup command `bash ./{{START_SCRIPT}}`, and the
+   images `ghcr.io/pterodactyl/yolks` Java 8, 11, 16, 17, 21 and 25. Pressing the button again updates it in place.
+   **Uninstalling the extension does not remove the egg**; delete it under Admin > Nests > Minecraft if no server uses it.
+2. **Fill in the form**: the pack (search, or URL/slug/ID), the version, a server name you type (never taken from the
+   pack), the owner (username or e-mail), the node, a free allocation on that node (no new allocations are made), RAM,
+   disk and CPU limits, and the Java image. The image is proposed from the pack's Minecraft version (1.16.5 and older:
+   Java 8; 1.17.x: 16; 1.18 to 1.20.4: 17; 1.20.5 to 1.21.x: 21; 26.1 and newer: 25) and can be changed.
+3. **Checks before anything is created**: the allocation must be on the chosen node and free; the pack must have a
+   server pack and allow third-party downloads; the archive's file list is read from CurseForge's CDN (HTTP Range
+   requests for the zip directory only) and a pack in CurseForge's client format (a root `manifest.json` and no start
+   script) is refused. A very small pack (under 1 MiB, a starter that downloads the real server from other websites on
+   first start) needs a ticked confirmation.
+4. **The run**: the server is created with the panel's own service, the panel's (empty) egg install runs and the run
+   waits for it (up to 15 minutes; a failed egg install stops the run), then the pack is installed as on the server page
+   (background download with progress), then the start script is detected in the server root (`ServerStart.sh`,
+   `startserver.sh`, `start.sh`, `run.sh` and similar). Exactly one found: it is set as the egg's "Start script"
+   variable. None or several: the variable stays empty and the page says to set it on the server's Startup page.
+5. **The server is never started and the Minecraft EULA is never accepted.** Starting it, and accepting the EULA, stay
+   the owner's own actions. If any step after creation fails, the server is kept and the page offers a "Delete this
+   server" button (type the server's name to confirm). It is never deleted automatically.
+
+The server gets no CurseForge data: its name is typed by the admin, its description is a fixed line of ours, and the
+start script variable comes from the server's own files. The run's state in the panel's cache holds only our own values
+(IDs, step, our messages) and expires an hour after the run ends.
 
 ## Layout
 
@@ -43,6 +77,12 @@ pack were re-run. See `.claude/CLAUDE.md` ("Live CurseForge run").
 | `app/WingsPackInstaller.php` | Has Wings pull the archive into the server root, extract it, then delete the archive |
 | `app/InstallException.php` | Download or extraction errors from Wings, shown to the user as `{"error": ...}` |
 | `routers/client.php` | Server-scoped routes |
+| `routers/web.php` | Admin-only JSON routes for server creation (`/extensions/modpackinstaller/admin/...`); every route sits in one group with the panel's admin middleware |
+| `app/AdminCreateController.php`, `app/ServerCreationRun.php`, `app/CreateRunStore.php` | Admin server creation: endpoints, the run (checks, create, wait for the egg install, install, start script), its state |
+| `app/PanelGateway.php` | The panel models and services the creation flow uses (users, nodes, allocations, eggs, server create/delete, startup variable) |
+| `app/ModpackEgg.php`, `app/eggs/modpack-server.json` | The "Modpack server pack" egg and its import/update |
+| `app/ZipListing.php` | Reads a server pack's file list from the CDN with Range requests (manifest-format check before creating a server) |
+| `app/JavaPicker.php`, `app/LoaderCheck.php`, `app/StartScriptDetector.php` | Java image from the Minecraft version; loader/Java fit warnings; start script detection |
 | `private/remove.sh`, `private/forget-settings.php` | Removal hook: on `blueprint -remove`, deletes the extension's own settings rows (the saved key). Runs as the web server user |
 | `dashboard/` | React page and `Components.yml` registration (this directory is `dashboard.components`) |
 | `.tests/` | Dev-only PHPUnit harness (`Http::fake()`, no network): `composer install -d .tests && .tests/vendor/bin/phpunit -c .tests/phpunit.xml` |
@@ -108,6 +148,12 @@ includes CurseForge's `Retry-After` value; the extension never retries on its ow
 | `/resolve` | `query` (ID, URL or slug) | `modpack` (`id`, `name`, `slug`, `authors`, `projectUrl`), `versions[]` that have a server pack, `filesChecked`, and `filesTruncated` (true when the pack has more files than the 250 checked). Refused when distribution is disabled. |
 | `/install` | `mod_id`, `server_pack_file_id` | `202 {status: "started", jobId, file}` once the checks pass (server stopped and not being installed by the panel, distribution allowed, file name free); the download, extraction and cleanup then run on the panel after the answer. Refusals are `422 {error}`. |
 | `GET /install/status` | none | The server's install job: `{state: "none"}`, or `jobId`, `state` (`running`, `installed`, `failed`), `step` (`starting`, `downloading`, `verifying`, `extracting`, `cleaning_up`, `done`), `percent` (download only), `message` (on failure), `warnings[]` (things to check after a successful install: a pack that may need extra setup before it can start, see Known limits, or an archive that could not be removed), `startedAt`. A finished job is reported once, then deleted. Makes no CurseForge request. |
+
+Admin endpoints (root admins only; `auth`, `auth.session`, 2FA and the panel's `AdminAuthenticate` on every route,
+plus a `root_admin` check in the controller), under `/extensions/modpackinstaller/admin`: `GET /options` (the egg's
+images, nodes with free allocations), `POST /search`, `POST /resolve` (versions with `minecraft`, `suggestedImage`,
+`loaders`), `POST /create` (`202 {runId, serverId, serverIdentifier}` or `422 {error}`; `needsBootstrapConfirm` when
+a small pack needs the confirmation), `GET /runs/{runId}` and `POST /runs/{runId}/delete-server` (`confirm_name`).
 
 ## Verify on a dev panel
 
@@ -185,6 +231,10 @@ results' "server pack" badge misses a pack that has one.
   extra setup before it can start, when the server root has `manifest.json` but no start script (`.sh`, `.bat` or
   `.cmd`), or when the archive is under 1 MiB. Both are guesses: the root check also sees files that were there
   before the install, and a pack extracted into a subfolder is not looked into.
+- Admin server creation counts against the same cap of 2 installs, and holds its PHP-FPM worker for the egg install
+  wait as well (up to 15 minutes more). The archive's file list is read with HTTP Range requests; if the CDN does not
+  answer them, the pack is refused before a server is created. The loader and Java checks use the `gameVersions` of
+  the pack's main file, as CurseForge lists it next to the server pack.
 - Each install keeps one PHP-FPM worker busy for the whole download and extraction (up to 15 minutes). PHP-FPM's
   default pool (`pm.max_children = 5` on Ubuntu/Debian) is shared with the rest of the panel, so the extension runs at
   most 2 installs at once on the whole panel; a third gets "try again shortly". Two running installs still take 2 of

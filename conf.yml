@@ -42,4 +42,6 @@ requests:
     application: ""
     # Mounted under /api/client/extensions/modpackinstaller
     client: "routers/client.php"
-    web: ""
+    # Mounted under /extensions/modpackinstaller with NO authentication by Blueprint; routers/web.php adds the
+    # admin middleware to every route (checked by .tests/Unit/AdminRoutesTest.php).
+    web: "routers/web.php"

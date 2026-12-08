@@ -9,4 +9,10 @@ class Server
 
     /** null when installed; 'installing', 'install_failed', 'suspended', ... otherwise. */
     public ?string $status = null;
+
+    /** The server's Docker image, e.g. ghcr.io/pterodactyl/yolks:java_17. */
+    public ?string $image = null;
+
+    /** The egg relation; only its name is read (an object with a $name property). */
+    public ?object $egg = null;
 }

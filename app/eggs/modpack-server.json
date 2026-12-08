@@ -1,0 +1,51 @@
+{
+    "_comment": "Shipped with the Modpack Installer Blueprint extension. Imported only when an administrator presses the import button on the extension's admin page. Uninstalling the extension does not remove it.",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-08T00:00:00+00:00",
+    "name": "Modpack server pack",
+    "author": "bepislvr@users.noreply.github.com",
+    "description": "Runs a Minecraft modpack's own server pack, as extracted by the Modpack Installer extension. The server pack brings or downloads its own mod loader; the egg only starts the pack's start script. Accepting the Minecraft EULA stays the server owner's own action.",
+    "features": [
+        "eula",
+        "java_version",
+        "pid_limit"
+    ],
+    "docker_images": {
+        "Java 25": "ghcr.io/pterodactyl/yolks:java_25",
+        "Java 21": "ghcr.io/pterodactyl/yolks:java_21",
+        "Java 17": "ghcr.io/pterodactyl/yolks:java_17",
+        "Java 16": "ghcr.io/pterodactyl/yolks:java_16",
+        "Java 11": "ghcr.io/pterodactyl/yolks:java_11",
+        "Java 8": "ghcr.io/pterodactyl/yolks:java_8"
+    },
+    "file_denylist": [],
+    "startup": "bash ./{{START_SCRIPT}}",
+    "config": {
+        "files": "{\r\n    \"server.properties\": {\r\n        \"parser\": \"properties\",\r\n        \"find\": {\r\n            \"server-ip\": \"0.0.0.0\",\r\n            \"server-port\": \"{{server.build.default.port}}\",\r\n            \"query.port\": \"{{server.build.default.port}}\"\r\n        }\r\n    }\r\n}",
+        "startup": "{\r\n    \"done\": \")! For help, type \"\r\n}",
+        "logs": "{}",
+        "stop": "stop"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/ash\n# Nothing to install: the Modpack Installer extension puts the server pack into the server root.\nmkdir -p /mnt/server\n",
+            "container": "ghcr.io/pterodactyl/installers:alpine",
+            "entrypoint": "ash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Start script",
+            "description": "The server pack's start script in the server root, for example ServerStart.sh or startserver.sh. Set by the Modpack Installer when it finds exactly one; otherwise an administrator sets it.",
+            "env_variable": "START_SCRIPT",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "nullable|string|max:64|regex:/^[A-Za-z0-9._-]{1,61}\\.sh$/",
+            "field_type": "text"
+        }
+    ]
+}

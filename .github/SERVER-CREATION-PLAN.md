@@ -522,6 +522,46 @@ For the rest of "Decide before item 11 is built", the plan's own recommendations
 - Small-pack warning no longer names the size ("under 1 MiB"), because warnings are now stored in the job state and
   the size comes from CurseForge. The delete-failure warning no longer names the file for the same reason.
 
+## Decisions taken in item 16 (2026-12-08)
+
+The owner's Part 3 prompt settled the open points; the code is the reference (`app/ServerCreationRun.php`,
+`app/AdminCreateController.php`, `routers/web.php`, `app/eggs/modpack-server.json`).
+- **Form** on the extension's admin page (vanilla JS in `admin/view.blade.php`, no build step), backed by JSON routes in
+  Blueprint's web router. That router has no auth of its own (READ: `RouteServiceProvider`, group `blueprint`), so
+  every route sits in one group with `auth`, `auth.session`, `RequireTwoFactorAuthentication` and `AdminAuthenticate`;
+  the controller checks `root_admin` again. `AdminRoutesTest` fails on a route without them.
+- **Egg import** only through Blueprint's admin POST route (`post()` in `admin/controller.php`, the "Import egg"
+  button), into the nest named "Minecraft" (Q8). Its ID is kept as setting `egg_id` (our value). A second press updates
+  it in place (`EggUpdateImporterService`); an ID that no longer points at our egg counts as not imported.
+- **Egg**: PTDL_v2, author `bepislvr@users.noreply.github.com` (the panel requires an e-mail), install script `mkdir -p
+  /mnt/server` only, config copied from the stock Vanilla egg (server.properties port, done line, `stop`),
+  `START_SCRIPT` with rules `nullable|string|max:64|regex:/^[A-Za-z0-9._-]{1,61}\.sh$/`, not user-editable, so the server
+  can be created with it empty and users cannot point the startup at another file.
+- **Allocation**: must exist, be on the chosen node and have no server (ServerCreationService checks neither). Node in
+  maintenance is refused.
+- **Order of checks**: input, egg, owner, node, allocation, image (from the egg's list), panel-wide slot, then the
+  CurseForge lookup (2 calls + CDN HEADs), then the archive's file list (1 or 2 CDN Range requests), then the pack-type
+  rules, then creation. No server exists until all have passed.
+- **Manifest detection before creation**: the zip central directory is read with Range requests (`bytes=-65557`, then
+  the directory if it starts earlier; ZIP64 handled; 4 MiB cap). A CDN that does not answer 206 means refusal ("cannot
+  be checked"). Whether mediafilez.forgecdn.net answers Range requests is **not yet confirmed live**.
+- **Bootstrap**: `fileLength` under 1 MiB needs `confirm_bootstrap`; the first attempt answers 422 with
+  `needsBootstrapConfirm` and the page shows the checkbox.
+- **Server data**: name typed by the admin, description our fixed line, `external_id` null, `START_SCRIPT` empty,
+  `skip_scripts` false (the egg's empty install runs, which is what the run waits for), `start_on_completion` false,
+  swap 0, io 500, OOM killer disabled, no databases/backups/extra allocations.
+- **Run**: state key `modpackinstaller:create:<runId>` with our fields only (`CreateRunStore::KEYS`); TTL 2 h running,
+  1 h after the end, not deleted when read (a failed run must stay readable for the delete button). Egg install wait:
+  poll every 3 s, `installed` = status null and `installed_at` set, `install_failed` stops, 15 min deadline stops. Then the
+  power state check, the Part 2 install, start script detection. Locks: the server's install lock and one shared slot,
+  TTL = PHP time limit = 900 + 3000 + 300 s; a stale run (no heartbeat for 120 s, 960 s extracting) releases them by
+  owner token and becomes deletable.
+- **Delete button**: only for a failed run (`deletable`), only after the exact server name is typed, through the panel's
+  `ServerDeletionService` (not forced), under the server's install lock.
+- **Loader/Java check** on the server page: `fitWarnings[]` per version in `/resolve`, from the main file's
+  `gameVersions` against the server's egg name and image. Shown under the version select; never blocks; not stored.
+  Whether the server pack file's own `gameVersions` should be used instead is the owner's optional check (not run).
+
 ## Found along the way (not part of this feature)
 
 - Done in #17: README note on `.env` (root:www-data 640); the test panel's `.env` is now 640.

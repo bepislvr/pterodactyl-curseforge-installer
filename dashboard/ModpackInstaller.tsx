@@ -14,6 +14,8 @@ interface Version {
     displayName: string;
     gameVersions: string[];
     date: string;
+    // Loader / Java fit against this server's egg and image. Warnings only; the install is never blocked.
+    fitWarnings?: string[];
 }
 
 interface Resolved {
@@ -472,6 +474,11 @@ const ModpackInstaller = () => {
                             </option>
                         ))}
                     </select>
+                    {(resolved.versions.find((v) => v.serverPackFileId === selected)?.fitWarnings ?? []).map((w) => (
+                        <p key={w} role={'note'} className={'text-yellow-400 text-sm mt-2'}>
+                            {w}
+                        </p>
+                    ))}
                     <div className={'mt-2'}>
                         <Button disabled={busy || selected === null} onClick={install}>
                             {busy ? 'Installing...' : 'Install server pack'}

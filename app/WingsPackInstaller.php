@@ -181,6 +181,24 @@ class WingsPackInstaller
         return [...$this->setupWarnings($repo, $expectedSize), ...$cleanup];
     }
 
+    /**
+     * The server root as Wings lists it (the server's own files).
+     *
+     * @return array<int,array<string,mixed>>
+     *
+     * @throws InstallException
+     */
+    public function rootEntries(Server $server): array
+    {
+        try {
+            $entries = $this->files->setServer($server)->getDirectory('/');
+        } catch (DaemonConnectionException $e) {
+            throw new InstallException('Could not read the server\'s files: ' . $this->daemonMessage($e));
+        }
+
+        return is_array($entries) ? $entries : [];
+    }
+
     /** Ask Wings to download in the background; returns Wings' download identifier. */
     private function startPull(DaemonFileRepository $repo, Server $server, string $url, string $fileName, \Closure $scrub): string
     {

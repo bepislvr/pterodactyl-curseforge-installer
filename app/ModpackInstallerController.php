@@ -62,9 +62,15 @@ class ModpackInstallerController extends ClientApiController
             ], 422));
         }
 
+        // Loader and Java fit against this server's egg and image: warnings only, shown before the install starts. They
+        // quote names from CurseForge, so they live in this response only.
+        $eggName = (string) ($server->egg?->name ?? '');
+        $image = is_string($server->image ?? null) ? $server->image : null;
+        $versions = array_map(fn (array $v) => $v + ['fitWarnings' => LoaderCheck::warnings($v['gameVersions'], $eggName, $image)], $files['versions']);
+
         return $this->noStore(new JsonResponse([
             'modpack' => $mod,
-            'versions' => $files['versions'],
+            'versions' => $versions,
             // True when the pack has more files than one lookup reads: older server packs may be missing.
             'filesTruncated' => $files['truncated'],
             'filesChecked' => $files['filesChecked'],

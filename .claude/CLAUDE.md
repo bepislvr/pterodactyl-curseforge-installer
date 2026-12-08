@@ -732,6 +732,42 @@ Live check through Chromium (Playwright headless shell) + nginx + PHP-FPM (RAN 2
 - Not shown live: a pack over 300 s (skipped by the owner), the 30 min deadline, lost contact and a dead PHP worker
   (unit tests only).
 
+## Server creation (2026-12-08, branch server-creation)
+
+Item 16 / Part 3, with the owner's decisions from the Part 3 prompt. Design and details: `.github/SERVER-CREATION-PLAN.md`,
+"Decisions taken in item 16".
+
+What changed:
+- Admin page: an "Import egg" card (Blueprint admin POST route, the only import path) and a "Create a server from a
+  modpack" form (vanilla JS, values inserted with `textContent`). JSON endpoints in `routers/web.php` (Blueprint's web
+  router has no auth: one group with `auth`, `auth.session`, 2FA, `AdminAuthenticate`, plus a `root_admin` check in
+  `AdminCreateController`).
+- `ServerCreationRun`: all refusals before creation (allocation on the node and free, manifest format from the zip
+  directory read by Range requests, bootstrap confirmation, no server pack, distribution disabled, cap), then
+  `ServerCreationService`, 202 with a run ID; after the response: wait for the egg install (15 min), power state, the
+  Part 2 install, start script detection (`StartScriptDetector`; one = set via `StartupModificationService` at admin
+  level, none/several = left empty with a message). Never starts the server, never touches the EULA. A failed run keeps
+  the server; `deleteServer()` needs a failed run and the typed name.
+- Egg `app/eggs/modpack-server.json` ("Modpack server pack", 6 yolks images, `bash ./{{START_SCRIPT}}`).
+- Server page: `/resolve` versions gain `fitWarnings[]` (loader vs egg name, Minecraft version vs Java image), shown
+  under the version select; never blocks, never stored.
+- Shared cap: creation takes the same 2 panel-wide slots as server-page installs.
+
+Tests (RAN): 460 tests, 4105 assertions. New: `ServerCreationTest` (29), `AdminRoutesTest` (7), `ModpackEggTest` (8),
+`PackChecksTest` (23), `ZipListingTest` (9, real zips through a fake Range-capable CDN), `FitWarningsTest` (3),
+`TermsComplianceTest` +4 (server data, run state, status answer and refusals hold no canary; detector self-test).
+Test doubles: `FakePanel`, `FakeZipListing`, middleware stubs. 31 deliberate breakages (allocation checks, pack-type
+rules, server name/description from the pack, install_failed, deadline, automatic delete, delete without name or for a
+good run, scrub, locks, two start scripts, skip_scripts, image list, route middleware, a route outside the group,
+controller guard, egg import on page load / duplicate / for non-root, extra run field, stale detection, fit warning,
+Java table, 200 instead of 206, zip host check, scripts in folders, user-editable variable, unshared cap) are each
+caught; the 200-instead-of-206 one only after adding a test with a bogus Content-Range.
+
+Not yet done: `blueprint -build` and `tsc` on the test panel, whether mediafilez.forgecdn.net answers Range requests,
+and the live check (egg import, SkyFactory 4 and Craftoria through the browser, cleanup). All wait for the owner's
+go-ahead. INFERRED expectations for the live check: SkyFactory 4 (1.12.2) proposes Java 8 and `ServerStart.sh`;
+Craftoria (1.21.1) proposes Java 21, needs the bootstrap confirmation, and `startserver.sh`.
+
 ## Open items (audit of main 594bf03 and the test VM, 2026-12-03; decisions of the same day)
 
 **Remaining work for Claude/code is tracked in `.github/TODO.md`** (status, size, planned PR, link back here). This
@@ -845,8 +881,7 @@ Code rules:
 
 1. Optional "backup before install" using Pterodactyl's backup service.
 2. Optional wipe of the server root (with confirmation and disk-space check).
-3. Poll Wings for pull status instead of a blocking `foreground` pull. Done on branch `background-install` (see
-   "Background install").
+3. Poll Wings for pull status instead of a blocking `foreground` pull. Done, merged as #18 (see "Background install").
 4. Per-egg handling: set Java version, adjust startup command for Forge/NeoForge/Fabric. Accepting the EULA stays the
    user's own action: at most a prompt the user confirms, never automatic.
 5. Fewer CurseForge calls, without caching (the API terms forbid saving or caching API data; see "Terms compliance").
