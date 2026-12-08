@@ -1,5 +1,5 @@
 info:
-  name: "CurseForge Modpack Installer"
+  name: "Modpack Installer"
   identifier: "modpackinstaller"
   description: "Install CurseForge modpack server packs onto a Minecraft server from the server page."
   # No flags. Dev-only files live in top-level dot folders (.tests/, .claude/, .github/), which `blueprint -export`
@@ -27,7 +27,8 @@ dashboard:
   components: "dashboard"
 
 data:
-  directory: ""
+  # Holds private/remove.sh, the removal hook (runs as the web server user, only on `blueprint -remove`).
+  directory: "private"
   public: ""
   console: ""
 

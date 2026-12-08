@@ -23,4 +23,34 @@ trait FakeStore
 
         return $existed;
     }
+
+    /** Like Blueprint's: with no records, every record of the table (keys starting with "$table::"). */
+    public function dbGetMany(string $table, array $records = [], mixed $default = null): array
+    {
+        $out = [];
+        foreach (FakeDb::$data as $key => $value) {
+            if (str_starts_with($key, "$table::")) {
+                $out[substr($key, strlen($table) + 2)] = $value;
+            }
+        }
+        if ($records === []) {
+            return $out;
+        }
+
+        return array_combine($records, array_map(fn ($r) => $out[$r] ?? $default, $records));
+    }
+
+    /** Like Blueprint's: deletes keys starting with "$table::". */
+    public function dbForgetAll(string $table): bool
+    {
+        $found = false;
+        foreach (array_keys(FakeDb::$data) as $key) {
+            if (str_starts_with($key, "$table::")) {
+                unset(FakeDb::$data[$key]);
+                $found = true;
+            }
+        }
+
+        return $found;
+    }
 }

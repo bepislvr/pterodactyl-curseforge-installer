@@ -21,7 +21,9 @@ Done: unrunnable-pack warning (item 4), merged as [#12](https://github.com/bepis
 
 Done: item 10, checked 2026-12-08. The weekly report of 2026-12-07 on issue [#4](https://github.com/bepislvr/pterodactyl-curseforge-installer/issues/4) records the live ID confirmation of 2026-12-03. Its Low findings 3-6 and the Wings minimum (now 1.13.0+) were handled in [#14](https://github.com/bepislvr/pterodactyl-curseforge-installer/pull/14), merged on 2026-12-08 ([details](../.claude/CLAUDE.md#weekly-report-follow-ups-2026-12-08)).
 
-All planned PRs are merged.
+In review: key-removal note, `.env` permission note and rename to "Modpack Installer" (branch `key-removal-and-rename`, [details](../.claude/CLAUDE.md#key-removal-note-and-rename-2026-12-08-branch-key-removal-and-rename)).
+
+All other planned PRs are merged.
 
 ## Verification still to do (tests only, no code)
 
@@ -32,6 +34,7 @@ All planned PRs are merged.
 | 7 | Half-extracted state after a failed extraction: reproduce on a temp server | deferred | S | none | [Open items](../.claude/CLAUDE.md#open-items-audit-of-main-594bf03-and-the-test-vm-2026-12-03-decisions-of-the-same-day) ("Not yet verified") |
 | 8 | PHP-FPM under load with the 2-install cap (`pm.max_children = 5` on the test VM) | deferred | S | none | [Open items](../.claude/CLAUDE.md#open-items-audit-of-main-594bf03-and-the-test-vm-2026-12-03-decisions-of-the-same-day) ("Not yet verified") |
 | 9 | How often search shows `hasServerPack: false` for a pack that has a server pack (costs API calls; needs the owner's go-ahead) | idea | S | none | [Search endpoint](../.claude/CLAUDE.md#search-endpoint-phase-3-endpoint-and-ui-run-on-the-panel-not-against-real-curseforge-data) |
+| 17 | Server page title "Modpack Installer" in a browser, on a temp server. Not possible on 2026-12-08: the test panel has no servers. Evidence so far: admin page checked in headless Chromium; the built `routes.ts` has `name: 'Modpack Installer'` | later; ask before creating the temp server | S | none; record in CLAUDE.md | [Key removal note and rename](../.claude/CLAUDE.md#key-removal-note-and-rename-2026-12-08-branch-key-removal-and-rename) |
 
 ## Roadmap (not planned yet)
 
